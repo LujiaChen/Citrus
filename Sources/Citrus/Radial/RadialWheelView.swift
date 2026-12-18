@@ -146,8 +146,8 @@ private struct RadialSliceCell: View {
                     .fill(
                         LinearGradient(
                             colors: [
-                                Color(white: 0.99).opacity(wheelStyle == .glass ? 0.84 : 0.95),
-                                Color(white: 0.94).opacity(wheelStyle == .glass ? 0.76 : 0.89)
+                                Color(white: 0.99).opacity(wheelStyle == .glass ? 0.78 : 0.95),
+                                Color(white: 0.94).opacity(wheelStyle == .glass ? 0.70 : 0.89)
                             ],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing

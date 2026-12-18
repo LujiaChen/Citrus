@@ -194,42 +194,42 @@ final class CrystalRingGlassView: NSGlassEffectView {
                 let keys = Set((filter.value(forKey: "inputKeys") as? [String]) ?? [])
 
                 if name == "glassBackground" {
-                    // Dual-zone optics matching Tangerine:
-                    // - Outer & inner curved walls (0–5pt inward): 0 blur, glossy liquid lens.
-                    // - Interior under the buttons (>=16pt inward): smooth 7pt blur so text
-                    //   behind the wheel diffuses instead of printing through sharply.
-                    setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputBlurRadius", value: 7.0)
-                    setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputBlurDistance0", value: -16.0)
-                    setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputBlurDistance1", value: -5.0)
-                    setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputBlurOpacity0", value: 1.0)
+                    // Keep the curved outer & inner walls 100% razor sharp and crystal clear,
+                    // with only a subtle 2pt softness deep inside so text glows gently instead
+                    // of turning the glass opaque or milky.
+                    setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputBlurRadius", value: 2.0)
+                    setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputBlurDistance0", value: -18.0)
+                    setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputBlurDistance1", value: -6.0)
+                    setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputBlurOpacity0", value: 0.55)
                     setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputBlurOpacity1", value: 0.0)
                     setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputBlurOpacity2", value: 0.0)
                     setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputBlurOpacity3", value: 0.0)
 
-                    // Natural inner + outer meniscus refraction without mirror-ghosting across the flat ring.
-                    setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputInnerRefractionAmount", value: -52.0)
-                    setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputInnerRefractionHeight", value: min(16.0, halfWidth * 0.48))
-                    setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputOuterRefractionAmount", value: 10.0)
-                    setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputOuterRefractionHeight", value: 14.0)
+                    // Pronounced thick-crystal inner + outer meniscus refraction (no Loupe ghosting).
+                    setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputInnerRefractionAmount", value: -64.0)
+                    setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputInnerRefractionHeight", value: min(20.0, halfWidth * 0.58))
+                    setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputOuterRefractionAmount", value: 14.0)
+                    setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputOuterRefractionHeight", value: 16.0)
                     setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputRefractionOpacity", value: 0.0)
 
-                    // Subtle cool silver-gray glass body tint (variant 11 defaults inputFaceOpacity=0).
-                    setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputFaceOpacity", value: 1.0)
-                    setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputFaceColorMatrixWhite", value: 0.94)
-                    setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputFaceColorMatrixBlack", value: 0.06)
-                    setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputFaceColorMatrixSaturation", value: 1.12)
-                    setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputFaceColorMatrixFillColor", value: CGColor(red: 0.88, green: 0.90, blue: 0.93, alpha: 0.14))
+                    // Minimal crystal body tint (variant 11 defaults faceOp=0; 0.25 adds subtle depth
+                    // without washing out underlying Finder blues & photos).
+                    setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputFaceOpacity", value: 0.25)
+                    setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputFaceColorMatrixWhite", value: 1.0)
+                    setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputFaceColorMatrixBlack", value: 0.0)
+                    setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputFaceColorMatrixSaturation", value: 1.25)
+                    setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputFaceColorMatrixFillColor", value: CGColor(red: 0.90, green: 0.93, blue: 0.96, alpha: 0.06))
 
-                    // Soft ring-shaped elevation shadow & carved inner-rim occlusion.
+                    // Soft ring-shaped elevation shadow & crisp inner-rim occlusion.
                     setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputShadowOffset", value: NSValue(size: NSSize(width: 0, height: 6)))
                     setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputShadowAmount", value: 55.0)
                     setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputShadowHeight", value: 0.0)
-                    setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputShadowOpacity", value: 0.10)
+                    setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputShadowOpacity", value: 0.08)
                     setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputShadowRadius", value: 10.0)
                     setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputRingShadowOffset", value: 9.0)
-                    setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputRingShadowStrokeWidth", value: 3.2)
-                    setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputRingShadowBlurRadius", value: 4.5)
-                    setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputRingShadowOpacity", value: 0.20)
+                    setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputRingShadowStrokeWidth", value: 3.0)
+                    setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputRingShadowBlurRadius", value: 4.0)
+                    setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputRingShadowOpacity", value: 0.16)
 
                     // Internal specular edge response.
                     setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputKeyFillHighlightAmount", value: 0.65)
@@ -243,8 +243,8 @@ final class CrystalRingGlassView: NSGlassEffectView {
             let effectObj = effect as AnyObject
             let effectName = String(describing: type(of: effect))
             if effectName == "CASDFGradientEffect" {
-                // Soften the built-in black bevel gradient into a refined cool-silver glass lip.
-                layer.opacity = 0.42
+                // Light cool-silver carved lip so the ring reads bright and transparent.
+                layer.opacity = 0.34
             } else if effectName == "CASDFKeyFillHighlightEffect" {
                 setIfSupported(effectObj, key: "keyColor", value: CGColor(red: 1, green: 1, blue: 1, alpha: 0.92))
                 setIfSupported(effectObj, key: "fillColor", value: CGColor(red: 1, green: 1, blue: 1, alpha: 0.80))
