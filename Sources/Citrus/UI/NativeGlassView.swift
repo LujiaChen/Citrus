@@ -212,12 +212,12 @@ final class CrystalRingGlassView: NSGlassEffectView {
                     setFilterKey(filter, inputKeys: keys, key: "inputKeyFillHighlightAmount", value: 0.60)
                     setFilterKey(filter, inputKeys: keys, key: "inputKeyFillHighlightHeight", value: 1.2)
                 } else if name == "glassForeground" {
-                    // Subtle prismatic chromatic aberration along the curved outer & inner walls.
-                    setFilterKey(filter, inputKeys: keys, key: "inputAberrationAmount", value: 2.8)
+                    // Very subtle prismatic hint along curved edges (avoid strong rainbow fringing).
+                    setFilterKey(filter, inputKeys: keys, key: "inputAberrationAmount", value: 0.35)
                     setFilterKey(filter, inputKeys: keys, key: "inputAberrationHeight", value: 0.0)
-                    setFilterKey(filter, inputKeys: keys, key: "inputAberrationOffset", value: min(18.0, halfWidth * 0.52))
+                    setFilterKey(filter, inputKeys: keys, key: "inputAberrationOffset", value: min(10.0, halfWidth * 0.30))
                     setFilterKey(filter, inputKeys: keys, key: "inputEdgeStart", value: 0.0)
-                    setFilterKey(filter, inputKeys: keys, key: "inputEdgeEnd", value: -min(24.0, halfWidth * 0.72))
+                    setFilterKey(filter, inputKeys: keys, key: "inputEdgeEnd", value: -min(14.0, halfWidth * 0.42))
                     setFilterKey(filter, inputKeys: keys, key: "inputEdgeOpacityEnd", value: 1.0)
                 }
             }

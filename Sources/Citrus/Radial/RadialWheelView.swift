@@ -140,14 +140,14 @@ private struct RadialSliceCell: View {
                     .overlay(shape.stroke(accentBottom.opacity(0.35), lineWidth: 0.5))
                     .shadow(color: accentBottom.opacity(0.32), radius: 6, y: 2)
             } else {
-                // Calibrated ~0.70 frosted pearl-white wedges matching Tangerine: lets underlying
-                // Finder blue/photos softly tint through while keeping sharp porcelain contrast.
+                // Calibrated pearl-white wedges: softly tinted by underlying content while
+                // keeping labels crisp and legible against busy Finder icons & selection bars.
                 shape
                     .fill(
                         LinearGradient(
                             colors: [
-                                Color.white.opacity(wheelStyle == .glass ? 0.74 : 0.94),
-                                Color.white.opacity(wheelStyle == .glass ? 0.64 : 0.88)
+                                Color.white.opacity(wheelStyle == .glass ? 0.86 : 0.94),
+                                Color.white.opacity(wheelStyle == .glass ? 0.78 : 0.88)
                             ],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
