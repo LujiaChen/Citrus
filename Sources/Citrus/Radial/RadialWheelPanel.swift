@@ -9,7 +9,6 @@ final class RadialWheelPanel {
     private var panel: NSPanel?
     private(set) var isVisible: Bool = false
     private var centerPoint: NSPoint = .zero
-    private var captureGeneration: Int = 0
 
     private var diameter: CGFloat {
         CGFloat(236.0 * AppSettings.shared.wheelSize)
@@ -29,13 +28,8 @@ final class RadialWheelPanel {
 
         let size = diameter
         let canvas = size + 36
-        let outerR = size * 0.455
-        let innerR = size * 0.18
         let frame = NSRect(x: screenPoint.x - canvas / 2, y: screenPoint.y - canvas / 2, width: canvas, height: canvas)
         self.centerPoint = screenPoint
-
-        captureGeneration += 1
-        let gen = captureGeneration
 
         state.items = items
         state.hoveredIndex = nil
@@ -45,7 +39,6 @@ final class RadialWheelPanel {
         state.diameter = size
         state.isConversionWheel = isConversionWheel
         state.isPresented = false
-        state.refractedRingImage = nil
 
         if panel == nil {
             let p = NSPanel(
@@ -74,24 +67,6 @@ final class RadialWheelPanel {
             self.state.isPresented = true
         }
         Feedback.wheelOpened()
-
-        // Asynchronously capture & refract the live backdrop using ScreenCaptureKit
-        // (excluding Citrus's own windows) for true thick-crystal hollow-ring optics.
-        if AppSettings.shared.wheelStyle == .glass {
-            let screenScale = NSScreen.screens.first(where: { $0.frame.contains(screenPoint) })?.backingScaleFactor
-                ?? NSScreen.main?.backingScaleFactor
-                ?? 2.0
-            Task { @MainActor in
-                let img = await GlassRingRenderer.captureAndRefract(
-                    centerPoint: screenPoint,
-                    outerRadius: outerR,
-                    innerRadius: innerR,
-                    scale: screenScale
-                )
-                guard self.captureGeneration == gen, self.isVisible, let img else { return }
-                self.state.refractedRingImage = img
-            }
-        }
     }
 
     func updatePointer(_ screenPoint: NSPoint) {
@@ -136,10 +111,8 @@ final class RadialWheelPanel {
     func hide() {
         guard isVisible else { return }
         isVisible = false
-        captureGeneration += 1
         state.hoveredIndex = nil
         state.isPresented = false
-        state.refractedRingImage = nil
         panel?.orderOut(nil)
     }
 }

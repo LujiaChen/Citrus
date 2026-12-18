@@ -1,6 +1,26 @@
 import SwiftUI
 import AppKit
 
+/// Seamless two-subpath hollow ring using opposite winding rules so SwiftUI's
+/// native Liquid Glass SDF pipeline (`CASDFElementLayer`) carves a real center
+/// hole and computes refraction normals on BOTH the outer rim and inner wall.
+struct AnnularRingShape: Shape {
+    let innerRadius: CGFloat
+    let outerRadius: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        let center = CGPoint(x: rect.midX, y: rect.midY)
+        var path = Path()
+        path.move(to: CGPoint(x: center.x + outerRadius, y: center.y))
+        path.addArc(center: center, radius: outerRadius, startAngle: .degrees(0), endAngle: .degrees(360), clockwise: false)
+        path.closeSubpath()
+        path.move(to: CGPoint(x: center.x + innerRadius, y: center.y))
+        path.addArc(center: center, radius: innerRadius, startAngle: .degrees(360), endAngle: .degrees(0), clockwise: true)
+        path.closeSubpath()
+        return path
+    }
+}
+
 struct AnnularWedgeShape: Shape {
     let startAngle: Angle
     let endAngle: Angle
@@ -54,7 +74,6 @@ final class RadialWheelState: ObservableObject {
     @Published var diameter: CGFloat = 236
     @Published var isConversionWheel: Bool = true
     @Published var isPresented: Bool = false
-    @Published var refractedRingImage: NSImage? = nil
 }
 
 private struct RadialSliceCell: View {
@@ -169,12 +188,7 @@ struct RadialWheelView: View {
         let innerR = d * 0.18
         let ringDiameter = outerR * 2
 
-        let ringOutline = AnnularWedgeShape(
-            startAngle: .degrees(0),
-            endAngle: .degrees(360),
-            innerRadius: innerR,
-            outerRadius: outerR
-        )
+        let ringOutline = AnnularRingShape(innerRadius: innerR, outerRadius: outerR)
 
         ZStack {
             if state.wheelStyle == .solid {
@@ -182,54 +196,28 @@ struct RadialWheelView: View {
                     .fill(Color(nsColor: .windowBackgroundColor).opacity(0.95))
                     .overlay(ringOutline.stroke(Color.primary.opacity(0.12), lineWidth: 0.75))
                     .frame(width: d, height: d)
-            } else if let ringImg = state.refractedRingImage {
-                // True thick-crystal hollow-ring optical refraction rendered from live backdrop.
-                Image(nsImage: ringImg)
-                    .resizable()
-                    .interpolation(.high)
-                    .frame(width: ringImg.size.width, height: ringImg.size.height)
-                    .position(x: d * 0.5, y: d * 0.5)
-                    .shadow(color: Color.black.opacity(0.14), radius: 10, y: 4)
-
-                // Hairline crisp crystal rim accents reinforcing outer & inner bevels.
-                Circle()
-                    .strokeBorder(Color.white.opacity(0.75), lineWidth: 0.9)
-                    .frame(width: ringDiameter - 1.2, height: ringDiameter - 1.2)
-                    .position(x: d * 0.5, y: d * 0.5)
-                Circle()
-                    .strokeBorder(Color.black.opacity(0.24), lineWidth: 0.55)
-                    .frame(width: ringDiameter, height: ringDiameter)
-                    .position(x: d * 0.5, y: d * 0.5)
-                Circle()
-                    .strokeBorder(Color.white.opacity(0.68), lineWidth: 0.8)
-                    .frame(width: innerR * 2 + 1.2, height: innerR * 2 + 1.2)
-                    .position(x: d * 0.5, y: d * 0.5)
-                Circle()
-                    .strokeBorder(Color.black.opacity(0.24), lineWidth: 0.55)
-                    .frame(width: innerR * 2, height: innerR * 2)
-                    .position(x: d * 0.5, y: d * 0.5)
             } else if #available(macOS 26.0, *) {
-                // Graceful fallback when Screen Recording permission is unavailable.
-                NativeGlassView(
-                    style: .clear,
-                    cornerRadius: outerR,
-                    tintColor: nil,
-                    innerHoleRadius: innerR,
-                    interactive: false
-                )
-                .frame(width: ringDiameter, height: ringDiameter)
-                .position(x: d * 0.5, y: d * 0.5)
+                // Single native SwiftUI Liquid Glass hollow ring (zero extra permissions,
+                // zero glass-on-glass stacking). Upper wedges stay plain pearl-white shapes.
+                Color.clear
+                    .frame(width: d, height: d)
+                    .glassEffect(.clear, in: ringOutline)
 
+                // Hairline crystal rim accents reinforcing both outer and inner bevels.
                 Circle()
-                    .strokeBorder(Color.white.opacity(0.82), lineWidth: 1.0)
-                    .frame(width: ringDiameter - 1, height: ringDiameter - 1)
+                    .strokeBorder(Color.white.opacity(0.76), lineWidth: 0.85)
+                    .frame(width: ringDiameter - 1.1, height: ringDiameter - 1.1)
                     .position(x: d * 0.5, y: d * 0.5)
                 Circle()
-                    .strokeBorder(Color.black.opacity(0.20), lineWidth: 0.65)
+                    .strokeBorder(Color.black.opacity(0.20), lineWidth: 0.55)
                     .frame(width: ringDiameter, height: ringDiameter)
                     .position(x: d * 0.5, y: d * 0.5)
                 Circle()
-                    .strokeBorder(Color.black.opacity(0.20), lineWidth: 0.65)
+                    .strokeBorder(Color.white.opacity(0.68), lineWidth: 0.75)
+                    .frame(width: innerR * 2 + 1.1, height: innerR * 2 + 1.1)
+                    .position(x: d * 0.5, y: d * 0.5)
+                Circle()
+                    .strokeBorder(Color.black.opacity(0.20), lineWidth: 0.55)
                     .frame(width: innerR * 2, height: innerR * 2)
                     .position(x: d * 0.5, y: d * 0.5)
             } else {
