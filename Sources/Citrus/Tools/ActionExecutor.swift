@@ -81,6 +81,12 @@ enum ActionExecutor {
             readQRCode(from: first)
         case .metadata:
             MetadataPanelController.shared.show(for: first)
+        case .addBG:
+            AddBGEditorController.shared.show(for: first)
+        case .crop:
+            CropEditorController.shared.show(for: first)
+        case .redact:
+            RedactEditorController.shared.show(for: first)
         case .compress:
             runBackgroundTool(urls: urls, label: "COMPRESS") { url in
                 [try ToolsEngine.compress(source: url)]

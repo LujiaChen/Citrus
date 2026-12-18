@@ -25,6 +25,7 @@ swiftc -O -swift-version 5 \
     -framework SwiftUI \
     -framework Combine \
     -framework ImageIO \
+    -framework CoreImage \
     -framework UniformTypeIdentifiers \
     -framework PDFKit \
     -framework Vision \
