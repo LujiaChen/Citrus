@@ -96,13 +96,13 @@ private struct RadialSliceCell: View {
                             endPoint: .bottomTrailing
                         )
                     )
-                    .overlay(shape.stroke(Color.white.opacity(0.55), lineWidth: 0.7))
-                    .shadow(color: accentBottom.opacity(0.30), radius: 6, y: 2)
+                    .overlay(shape.stroke(Color.white.opacity(0.65), lineWidth: 0.8))
+                    .shadow(color: accentBottom.opacity(0.32), radius: 6, y: 2)
             } else {
-                // Keep unselected slices crisp and light so they don't muddle the single Liquid Glass layer below.
+                // Crisp bright pearl-white rounded wedges matching Tangerine's contrast on clear glass
                 shape
-                    .fill(Color.primary.opacity(wheelStyle == .glass ? 0.035 : 0.06))
-                    .overlay(shape.stroke(Color.white.opacity(0.28), lineWidth: 0.5))
+                    .fill(Color.white.opacity(wheelStyle == .glass ? 0.80 : 0.92))
+                    .overlay(shape.stroke(Color.black.opacity(0.10), lineWidth: 0.55))
             }
 
             labelView
@@ -120,16 +120,16 @@ private struct RadialSliceCell: View {
         if isConversionWheel {
             Text(item.label)
                 .font(.system(size: max(10, diameter * 0.047), weight: isHovered ? .bold : .semibold, design: .rounded))
-                .foregroundStyle(isHovered ? Color.white : Color.primary.opacity(0.90))
+                .foregroundStyle(isHovered ? Color.white : Color.primary.opacity(0.92))
                 .lineLimit(1)
         } else {
             VStack(spacing: 3) {
                 Image(systemName: item.iconName)
                     .font(.system(size: max(12, diameter * 0.058), weight: isHovered ? .semibold : .regular))
-                    .foregroundStyle(isHovered ? Color.white : Color.primary.opacity(0.88))
+                    .foregroundStyle(isHovered ? Color.white : Color.primary.opacity(0.90))
                 Text(item.label)
                     .font(.system(size: max(7.5, diameter * 0.030), weight: .semibold, design: .rounded))
-                    .foregroundStyle(isHovered ? Color.white : Color.primary.opacity(0.82))
+                    .foregroundStyle(isHovered ? Color.white : Color.primary.opacity(0.86))
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
             }
@@ -146,29 +146,48 @@ struct RadialWheelView: View {
         let innerR = d * 0.18
         let ringDiameter = outerR * 2
 
+        let ringOutline = AnnularWedgeShape(
+            startAngle: .degrees(0),
+            endAngle: .degrees(360),
+            innerRadius: innerR,
+            outerRadius: outerR
+        )
+
         ZStack {
-            // Single native AppKit NSGlassEffectView (.regular adaptive Liquid Glass).
-            // Per Apple HIG: never stack glass on top of another glass layer.
+            // 1. TRUE HOLLOW RING using native AppKit NSGlassEffectView (.clear) + even-odd hole mask!
             if state.wheelStyle == .solid {
-                Circle()
+                ringOutline
                     .fill(Color(nsColor: .windowBackgroundColor).opacity(0.95))
-                    .frame(width: ringDiameter, height: ringDiameter)
-                    .overlay(Circle().strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.75))
-                    .shadow(color: .black.opacity(0.18), radius: 16, y: 6)
-                    .position(x: d * 0.5, y: d * 0.5)
+                    .overlay(ringOutline.stroke(Color.primary.opacity(0.12), lineWidth: 0.75))
+                    .frame(width: d, height: d)
             } else if #available(macOS 26.0, *) {
-                NativeGlassView(style: .regular, cornerRadius: outerR, tintColor: nil, interactive: false)
+                NativeGlassView(
+                    style: .clear,
+                    cornerRadius: outerR,
+                    tintColor: nil,
+                    innerHoleRadius: innerR,
+                    interactive: false
+                )
+                .frame(width: ringDiameter, height: ringDiameter)
+                .position(x: d * 0.5, y: d * 0.5)
+
+                // Razor-thin specular edges on both outer rim and inner cutout hole
+                Circle()
+                    .strokeBorder(Color.white.opacity(0.65), lineWidth: 0.8)
                     .frame(width: ringDiameter, height: ringDiameter)
+                    .position(x: d * 0.5, y: d * 0.5)
+                Circle()
+                    .strokeBorder(Color.black.opacity(0.14), lineWidth: 0.6)
+                    .frame(width: innerR * 2, height: innerR * 2)
                     .position(x: d * 0.5, y: d * 0.5)
             } else {
-                Circle()
+                ringOutline
                     .fill(.ultraThinMaterial)
-                    .frame(width: ringDiameter, height: ringDiameter)
-                    .overlay(Circle().strokeBorder(Color.white.opacity(0.45), lineWidth: 0.8))
-                    .position(x: d * 0.5, y: d * 0.5)
+                    .overlay(ringOutline.stroke(Color.white.opacity(0.45), lineWidth: 0.8))
+                    .frame(width: d, height: d)
             }
 
-            // Slices rendered cleanly INSIDE the single Liquid Glass layer (zero double glass).
+            // 2. Crisp rounded wedges inside the clear glass ring
             ForEach(Array(state.items.enumerated()), id: \.element.id) { index, item in
                 RadialSliceCell(
                     item: item,
@@ -183,41 +202,11 @@ struct RadialWheelView: View {
                 )
             }
 
-            // Center hub sits cleanly on the same glass layer — NO stacked glass view!
-            centerHub(d: d, innerR: innerR)
-                .position(x: d * 0.5, y: d * 0.5)
+            // 3. Center stays COMPLETELY HOLLOW so the dragged Finder file shows right through!
         }
         .frame(width: d, height: d)
         .scaleEffect(state.isPresented ? 1.0 : 0.88)
         .opacity(state.isPresented ? 1.0 : 0.0)
         .animation(.spring(response: 0.16, dampingFraction: 0.84), value: state.isPresented)
-    }
-
-    private func centerHub(d: CGFloat, innerR: CGFloat) -> some View {
-        let hubSize = innerR * 1.78
-        return ZStack {
-            Circle()
-                .fill(Color.primary.opacity(state.wheelStyle == .glass ? 0.03 : 0.05))
-                .frame(width: hubSize, height: hubSize)
-                .overlay(Circle().strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.55))
-
-            if !state.centerTitle.isEmpty {
-                VStack(spacing: 1) {
-                    Text(state.centerTitle)
-                        .font(.system(size: max(9, d * 0.036), weight: .semibold, design: .rounded))
-                        .foregroundStyle(.primary.opacity(0.88))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                    if !state.centerSubtitle.isEmpty {
-                        Text(state.centerSubtitle)
-                            .font(.system(size: max(7, d * 0.025), weight: .medium))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                }
-                .padding(.horizontal, 6)
-            }
-        }
-        .frame(width: hubSize, height: hubSize)
     }
 }

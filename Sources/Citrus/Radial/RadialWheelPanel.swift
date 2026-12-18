@@ -27,7 +27,7 @@ final class RadialWheelPanel {
         }
 
         let size = diameter
-        let canvas = size + 36 // extra margin for shadow & hover scale
+        let canvas = size + 36
         let frame = NSRect(x: screenPoint.x - canvas / 2, y: screenPoint.y - canvas / 2, width: canvas, height: canvas)
         self.centerPoint = screenPoint
 
@@ -51,9 +51,10 @@ final class RadialWheelPanel {
             p.backgroundColor = .clear
             p.hasShadow = false
             p.ignoresMouseEvents = true
-            p.level = .screenSaver
+            // Stay ABOVE normal Finder windows, but BELOW macOS's system drag preview window
+            // so the dragged file thumbnail always floats cleanly ON TOP of the wheel!
+            p.level = .floating
             p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
-            // Single persistent NSHostingView so hover changes animate smoothly without rebuilding!
             p.contentView = NSHostingView(rootView: RadialWheelView(state: state))
             self.panel = p
         }
