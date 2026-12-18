@@ -26,12 +26,16 @@ struct AnnularWedgeShape: Shape {
     let endAngle: Angle
     let innerRadius: CGFloat
     let outerRadius: CGFloat
-    var cornerRadius: CGFloat = 0
+    var outerCornerRadius: CGFloat = 0
+    var innerCornerRadius: CGFloat = 0
 
     func path(in rect: CGRect) -> Path {
         let center = CGPoint(x: rect.midX, y: rect.midY)
-        let span = abs(endAngle.degrees - startAngle.degrees)
-        if span >= 359.5 || cornerRadius <= 0 {
+        let sRad = startAngle.radians
+        let eRad = endAngle.radians
+        let span = eRad - sRad
+
+        if span >= (.pi * 2 - 0.01) || (outerCornerRadius <= 0 && innerCornerRadius <= 0) {
             var path = Path()
             path.addArc(center: center, radius: outerRadius, startAngle: startAngle, endAngle: endAngle, clockwise: false)
             path.addArc(center: center, radius: innerRadius, startAngle: endAngle, endAngle: startAngle, clockwise: true)
@@ -39,26 +43,34 @@ struct AnnularWedgeShape: Shape {
             return path
         }
 
-        let cr = min(cornerRadius, (outerRadius - innerRadius) * 0.30)
-        let sRad = startAngle.radians
-        let eRad = endAngle.radians
-        let outerInset = cr / max(outerRadius, 1)
-        let innerInset = cr / max(innerRadius, 1)
+        // Exact G1-continuous circular-arc fillets on all four corners so wedges match
+        // Tangerine's plush liquid-rounded geometry with flared crystal valleys between slices.
+        let band = max(outerRadius - innerRadius, 1)
+        let sinHalf = sin(min(span * 0.46, .pi * 0.46))
+        let maxOuterByAngle = outerRadius * sinHalf / (1.0 + sinHalf)
+        let maxInnerByAngle = innerRadius * sinHalf / max(1.0 - sinHalf, 0.001)
+        let outerCR = max(0, min(outerCornerRadius, maxOuterByAngle, band * 0.34))
+        let innerCR = max(0, min(innerCornerRadius, maxInnerByAngle, band * 0.24))
+
+        let oDelta = asin(min(0.999, Double(outerCR / max(outerRadius - outerCR, 0.001))))
+        let iDelta = asin(min(0.999, Double(innerCR / max(innerRadius + innerCR, 0.001))))
 
         func pt(_ r: CGFloat, _ a: Double) -> CGPoint {
             CGPoint(x: center.x + r * CGFloat(cos(a)), y: center.y + r * CGFloat(sin(a)))
         }
 
+        let oStartCenter = pt(outerRadius - outerCR, sRad + oDelta)
+        let oEndCenter = pt(outerRadius - outerCR, eRad - oDelta)
+        let iEndCenter = pt(innerRadius + innerCR, eRad - iDelta)
+        let iStartCenter = pt(innerRadius + innerCR, sRad + iDelta)
+
         var path = Path()
-        path.move(to: pt(outerRadius, sRad + outerInset))
-        path.addArc(center: center, radius: outerRadius, startAngle: .radians(sRad + outerInset), endAngle: .radians(eRad - outerInset), clockwise: false)
-        path.addQuadCurve(to: pt(outerRadius - cr, eRad), control: pt(outerRadius, eRad))
-        path.addLine(to: pt(innerRadius + cr, eRad))
-        path.addQuadCurve(to: pt(innerRadius, eRad - innerInset), control: pt(innerRadius, eRad))
-        path.addArc(center: center, radius: innerRadius, startAngle: .radians(eRad - innerInset), endAngle: .radians(sRad + innerInset), clockwise: true)
-        path.addQuadCurve(to: pt(innerRadius + cr, sRad), control: pt(innerRadius, sRad))
-        path.addLine(to: pt(outerRadius - cr, sRad))
-        path.addQuadCurve(to: pt(outerRadius, sRad + outerInset), control: pt(outerRadius, sRad))
+        path.addArc(center: center, radius: outerRadius, startAngle: .radians(sRad + oDelta), endAngle: .radians(eRad - oDelta), clockwise: false)
+        path.addArc(center: oEndCenter, radius: outerCR, startAngle: .radians(eRad - oDelta), endAngle: .radians(eRad + .pi * 0.5), clockwise: false)
+        path.addArc(center: iEndCenter, radius: innerCR, startAngle: .radians(eRad + .pi * 0.5), endAngle: .radians(eRad - iDelta + .pi), clockwise: false)
+        path.addArc(center: center, radius: innerRadius, startAngle: .radians(eRad - iDelta), endAngle: .radians(sRad + iDelta), clockwise: true)
+        path.addArc(center: iStartCenter, radius: innerCR, startAngle: .radians(sRad + iDelta + .pi), endAngle: .radians(sRad - .pi * 0.5), clockwise: false)
+        path.addArc(center: oStartCenter, radius: outerCR, startAngle: .radians(sRad - .pi * 0.5), endAngle: .radians(sRad + oDelta), clockwise: false)
         path.closeSubpath()
         return path
     }
@@ -93,17 +105,21 @@ private struct RadialSliceCell: View {
     var body: some View {
         let count = Double(max(totalCount, 1))
         let sliceAngle = 360.0 / count
-        let gapDeg: Double = totalCount <= 4 ? 5.2 : 4.2
+        let gapDeg: Double = totalCount <= 4 ? 5.5 : (totalCount <= 6 ? 4.8 : 4.2)
         let startDeg = -90.0 + Double(index) * sliceAngle - sliceAngle * 0.5 + gapDeg * 0.5
         let endDeg = startDeg + sliceAngle - gapDeg
         let midRad = (startDeg + endDeg) * 0.5 * Double.pi / 180.0
-        let labelR = (outerRadius + innerRadius) * 0.50
+        let labelR = innerRadius + (outerRadius - innerRadius) * 0.555
+        let sliceInnerR = innerRadius + 6.0
+        let sliceOuterR = outerRadius - 6.0
+        let band = max(sliceOuterR - sliceInnerR, 1)
         let shape = AnnularWedgeShape(
             startAngle: .degrees(startDeg),
             endAngle: .degrees(endDeg),
-            innerRadius: innerRadius + 6.5,
-            outerRadius: outerRadius - 6.5,
-            cornerRadius: 11.5
+            innerRadius: sliceInnerR,
+            outerRadius: sliceOuterR,
+            outerCornerRadius: band * 0.22,
+            innerCornerRadius: band * 0.11
         )
 
         ZStack {
@@ -116,35 +132,38 @@ private struct RadialSliceCell: View {
                             endPoint: .bottomTrailing
                         )
                     )
-                    .overlay(shape.stroke(Color.white.opacity(0.68), lineWidth: 0.9))
+                    .overlay(
+                        shape
+                            .stroke(Color.white.opacity(0.68), lineWidth: 1.6)
+                            .clipShape(shape)
+                    )
+                    .overlay(shape.stroke(accentBottom.opacity(0.35), lineWidth: 0.5))
                     .shadow(color: accentBottom.opacity(0.32), radius: 6, y: 2)
             } else {
-                // Crisp pearl-white wedges for sharp contrast against the thick refracted outer/inner glass rims.
+                // Calibrated ~0.70 frosted pearl-white wedges matching Tangerine: lets underlying
+                // Finder blue/photos softly tint through while keeping sharp porcelain contrast.
                 shape
                     .fill(
                         LinearGradient(
                             colors: [
-                                Color.white.opacity(wheelStyle == .glass ? 0.82 : 0.94),
-                                Color.white.opacity(wheelStyle == .glass ? 0.72 : 0.88)
+                                Color.white.opacity(wheelStyle == .glass ? 0.74 : 0.94),
+                                Color.white.opacity(wheelStyle == .glass ? 0.64 : 0.88)
                             ],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         )
                     )
                     .overlay(
-                        shape.stroke(
-                            LinearGradient(
-                                colors: [
-                                    .white.opacity(wheelStyle == .glass ? 0.88 : 0.25),
-                                    .black.opacity(wheelStyle == .glass ? 0.14 : 0.12)
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            ),
-                            lineWidth: 0.6
-                        )
+                        // Inner crisp white specular bevel strictly inside the wedge boundary.
+                        shape
+                            .stroke(Color.white.opacity(wheelStyle == .glass ? 0.88 : 0.40), lineWidth: 1.8)
+                            .clipShape(shape)
                     )
-                    .shadow(color: Color.black.opacity(wheelStyle == .glass ? 0.08 : 0.04), radius: 1.2, y: 0.6)
+                    .overlay(
+                        // Crisp dark-silver outer hairline framing every wedge against the crystal ring.
+                        shape.stroke(Color.black.opacity(wheelStyle == .glass ? 0.26 : 0.14), lineWidth: 0.68)
+                    )
+                    .shadow(color: Color.black.opacity(wheelStyle == .glass ? 0.09 : 0.04), radius: 1.4, y: 0.6)
             }
 
             labelView
@@ -159,21 +178,27 @@ private struct RadialSliceCell: View {
 
     @ViewBuilder
     private var labelView: some View {
+        let ink = isHovered ? Color.white : Color(white: 0.09)
+        let maxLabelWidth = max(36, diameter * (totalCount >= 8 ? 0.18 : 0.21))
         if isConversionWheel {
             Text(item.label)
                 .font(.system(size: max(10, diameter * 0.047), weight: isHovered ? .bold : .semibold, design: .rounded))
-                .foregroundStyle(isHovered ? Color.white : Color.primary.opacity(0.92))
+                .foregroundStyle(ink)
                 .lineLimit(1)
+                .minimumScaleFactor(0.75)
+                .frame(maxWidth: maxLabelWidth)
         } else {
             VStack(spacing: 3) {
                 Image(systemName: item.iconName)
-                    .font(.system(size: max(12, diameter * 0.058), weight: isHovered ? .semibold : .regular))
-                    .foregroundStyle(isHovered ? Color.white : Color.primary.opacity(0.90))
+                    .font(.system(size: max(12.5, diameter * 0.056), weight: isHovered ? .semibold : .medium))
+                    .foregroundStyle(ink)
                 Text(item.label)
-                    .font(.system(size: max(7.5, diameter * 0.030), weight: .semibold, design: .rounded))
-                    .foregroundStyle(isHovered ? Color.white : Color.primary.opacity(0.86))
+                    .font(.system(size: max(6.8, diameter * (totalCount >= 8 ? 0.0255 : 0.0275)), weight: .bold, design: .rounded))
+                    .tracking(0.1)
+                    .foregroundStyle(ink)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.75)
+                    .minimumScaleFactor(0.70)
+                    .frame(maxWidth: maxLabelWidth)
             }
         }
     }
@@ -184,9 +209,10 @@ struct RadialWheelView: View {
 
     var body: some View {
         let d = state.diameter
-        let outerR = d * 0.455
-        let innerR = d * 0.18
+        let outerR = d * 0.468
+        let innerR = d * 0.165
         let ringDiameter = outerR * 2
+        let glassCanvas = d + 36
 
         let ringOutline = AnnularRingShape(innerRadius: innerR, outerRadius: outerR)
 
@@ -197,27 +223,36 @@ struct RadialWheelView: View {
                     .overlay(ringOutline.stroke(Color.primary.opacity(0.12), lineWidth: 0.75))
                     .frame(width: d, height: d)
             } else if #available(macOS 26.0, *) {
-                // Single native SwiftUI Liquid Glass hollow ring (zero extra permissions,
-                // zero glass-on-glass stacking). Upper wedges stay plain pearl-white shapes.
-                Color.clear
-                    .frame(width: d, height: d)
-                    .glassEffect(.clear, in: ringOutline)
+                // Zero-permission GPU thick-crystal hollow ring: tuned Loupe NSGlassEffectView
+                // (`scale=1`, `blur=0`, strong meniscus refraction, chromatic aberration, active
+                // SDF specular highlights), safely falling back to public SwiftUI `.glassEffect`.
+                if NativeGlassView.isCustomCrystalSupported {
+                    NativeGlassView(innerRadius: innerR, outerRadius: outerR)
+                        .frame(width: glassCanvas, height: glassCanvas)
+                        .position(x: d * 0.5, y: d * 0.5)
+                } else {
+                    Color.clear
+                        .frame(width: d, height: d)
+                        .glassEffect(.clear, in: ringOutline)
+                }
 
-                // Hairline crystal rim accents reinforcing both outer and inner bevels.
+                // Crisp 2-layer cut-crystal bevel hugging both the outer rim and inner hole wall,
+                // keeping the exposed ~6pt crystal moat pure for unobstructed live refraction.
                 Circle()
-                    .strokeBorder(Color.white.opacity(0.76), lineWidth: 0.85)
-                    .frame(width: ringDiameter - 1.1, height: ringDiameter - 1.1)
+                    .strokeBorder(Color.white.opacity(0.92), lineWidth: 1.0)
+                    .frame(width: ringDiameter - 1.5, height: ringDiameter - 1.5)
                     .position(x: d * 0.5, y: d * 0.5)
                 Circle()
-                    .strokeBorder(Color.black.opacity(0.20), lineWidth: 0.55)
+                    .strokeBorder(Color.black.opacity(0.28), lineWidth: 0.68)
                     .frame(width: ringDiameter, height: ringDiameter)
                     .position(x: d * 0.5, y: d * 0.5)
+
                 Circle()
-                    .strokeBorder(Color.white.opacity(0.68), lineWidth: 0.75)
-                    .frame(width: innerR * 2 + 1.1, height: innerR * 2 + 1.1)
+                    .strokeBorder(Color.white.opacity(0.88), lineWidth: 0.95)
+                    .frame(width: innerR * 2 + 1.5, height: innerR * 2 + 1.5)
                     .position(x: d * 0.5, y: d * 0.5)
                 Circle()
-                    .strokeBorder(Color.black.opacity(0.20), lineWidth: 0.55)
+                    .strokeBorder(Color.black.opacity(0.28), lineWidth: 0.68)
                     .frame(width: innerR * 2, height: innerR * 2)
                     .position(x: d * 0.5, y: d * 0.5)
             } else {
