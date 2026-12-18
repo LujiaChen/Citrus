@@ -105,21 +105,21 @@ private struct RadialSliceCell: View {
     var body: some View {
         let count = Double(max(totalCount, 1))
         let sliceAngle = 360.0 / count
-        let gapDeg: Double = totalCount <= 4 ? 5.5 : (totalCount <= 6 ? 4.8 : 4.2)
+        let gapDeg: Double = totalCount <= 4 ? 4.8 : (totalCount <= 6 ? 4.0 : 3.2)
         let startDeg = -90.0 + Double(index) * sliceAngle - sliceAngle * 0.5 + gapDeg * 0.5
         let endDeg = startDeg + sliceAngle - gapDeg
         let midRad = (startDeg + endDeg) * 0.5 * Double.pi / 180.0
-        let labelR = innerRadius + (outerRadius - innerRadius) * 0.555
-        let sliceInnerR = innerRadius + 6.0
-        let sliceOuterR = outerRadius - 6.0
+        let labelR = innerRadius + (outerRadius - innerRadius) * 0.55
+        let sliceInnerR = innerRadius + 5.2
+        let sliceOuterR = outerRadius - 5.2
         let band = max(sliceOuterR - sliceInnerR, 1)
         let shape = AnnularWedgeShape(
             startAngle: .degrees(startDeg),
             endAngle: .degrees(endDeg),
             innerRadius: sliceInnerR,
             outerRadius: sliceOuterR,
-            outerCornerRadius: band * 0.22,
-            innerCornerRadius: band * 0.11
+            outerCornerRadius: band * 0.23,
+            innerCornerRadius: band * 0.12
         )
 
         ZStack {
@@ -140,14 +140,14 @@ private struct RadialSliceCell: View {
                     .overlay(shape.stroke(accentBottom.opacity(0.35), lineWidth: 0.5))
                     .shadow(color: accentBottom.opacity(0.32), radius: 6, y: 2)
             } else {
-                // Calibrated pearl-white wedges: softly tinted by underlying content while
-                // keeping labels crisp and legible against busy Finder icons & selection bars.
+                // Ceramic pearl-white wedges lifted off the cool silver-gray glass tray with a
+                // crisp inner bevel, subtle outline, and soft elevation shadow.
                 shape
                     .fill(
                         LinearGradient(
                             colors: [
-                                Color.white.opacity(wheelStyle == .glass ? 0.86 : 0.94),
-                                Color.white.opacity(wheelStyle == .glass ? 0.78 : 0.88)
+                                Color(white: 0.99).opacity(wheelStyle == .glass ? 0.88 : 0.95),
+                                Color(white: 0.94).opacity(wheelStyle == .glass ? 0.82 : 0.89)
                             ],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
@@ -156,14 +156,14 @@ private struct RadialSliceCell: View {
                     .overlay(
                         // Inner crisp white specular bevel strictly inside the wedge boundary.
                         shape
-                            .stroke(Color.white.opacity(wheelStyle == .glass ? 0.88 : 0.40), lineWidth: 1.8)
+                            .stroke(Color.white.opacity(wheelStyle == .glass ? 0.95 : 0.40), lineWidth: 1.6)
                             .clipShape(shape)
                     )
                     .overlay(
                         // Crisp dark-silver outer hairline framing every wedge against the crystal ring.
-                        shape.stroke(Color.black.opacity(wheelStyle == .glass ? 0.26 : 0.14), lineWidth: 0.68)
+                        shape.stroke(Color.black.opacity(wheelStyle == .glass ? 0.24 : 0.14), lineWidth: 0.65)
                     )
-                    .shadow(color: Color.black.opacity(wheelStyle == .glass ? 0.09 : 0.04), radius: 1.4, y: 0.6)
+                    .shadow(color: Color.black.opacity(wheelStyle == .glass ? 0.14 : 0.05), radius: 2.2, y: 1.0)
             }
 
             labelView
@@ -209,8 +209,8 @@ struct RadialWheelView: View {
 
     var body: some View {
         let d = state.diameter
-        let outerR = d * 0.468
-        let innerR = d * 0.165
+        let outerR = d * 0.472
+        let innerR = d * 0.172
         let ringDiameter = outerR * 2
         let glassCanvas = d + 36
 

@@ -183,41 +183,50 @@ final class CrystalRingGlassView: NSGlassEffectView {
                 let keys = Set((filter.value(forKey: "inputKeys") as? [String]) ?? [])
 
                 if name == "glassBackground" {
-                    // Thick-crystal, zero-blur meniscus refraction on both outer & inner walls.
-                    setFilterKey(filter, inputKeys: keys, key: "inputBlurRadius", value: 0.0)
-                    setFilterKey(filter, inputKeys: keys, key: "inputInnerRefractionAmount", value: -105.0)
-                    setFilterKey(filter, inputKeys: keys, key: "inputInnerRefractionHeight", value: min(26.0, halfWidth * 0.78))
-                    setFilterKey(filter, inputKeys: keys, key: "inputOuterRefractionAmount", value: 10.0)
-                    setFilterKey(filter, inputKeys: keys, key: "inputOuterRefractionHeight", value: 14.0)
+                    // Subtle frosted crystal tray: softly diffuses raw text across the flat ring
+                    // so there is no distracting double-ghosting, while keeping the curved outer
+                    // and inner walls liquid and glossy like Tangerine.
+                    setFilterKey(filter, inputKeys: keys, key: "inputBlurRadius", value: 4.5)
+                    setFilterKey(filter, inputKeys: keys, key: "inputBlurOpacity0", value: 0.85)
+                    setFilterKey(filter, inputKeys: keys, key: "inputBlurOpacity1", value: 0.85)
+                    setFilterKey(filter, inputKeys: keys, key: "inputBlurOpacity2", value: 0.85)
+                    setFilterKey(filter, inputKeys: keys, key: "inputBlurOpacity3", value: 0.85)
+
+                    // Concentrate refraction into the narrow curved outer & inner bevels.
+                    setFilterKey(filter, inputKeys: keys, key: "inputInnerRefractionAmount", value: -68.0)
+                    setFilterKey(filter, inputKeys: keys, key: "inputInnerRefractionHeight", value: min(14.0, halfWidth * 0.48))
+                    setFilterKey(filter, inputKeys: keys, key: "inputOuterRefractionAmount", value: 6.0)
+                    setFilterKey(filter, inputKeys: keys, key: "inputOuterRefractionHeight", value: 10.0)
                     setFilterKey(filter, inputKeys: keys, key: "inputRefractionOpacity", value: 0.0)
 
-                    // Zero milky veil; slightly crisp saturation matching Tangerine's crystal glass.
-                    setFilterKey(filter, inputKeys: keys, key: "inputFaceColorMatrixWhite", value: 1.02)
-                    setFilterKey(filter, inputKeys: keys, key: "inputFaceColorMatrixBlack", value: 0.0)
-                    setFilterKey(filter, inputKeys: keys, key: "inputFaceColorMatrixSaturation", value: 1.12)
-                    setFilterKey(filter, inputKeys: keys, key: "inputFaceColorMatrixFillColor", value: CGColor(red: 1, green: 1, blue: 1, alpha: 0))
+                    // Cool silver-gray crystal body tint so the glass tray has clear sculpted volume
+                    // against white Finder windows (matching Tangerine's ~RGB 225-230 glass base).
+                    setFilterKey(filter, inputKeys: keys, key: "inputFaceColorMatrixWhite", value: 0.94)
+                    setFilterKey(filter, inputKeys: keys, key: "inputFaceColorMatrixBlack", value: 0.08)
+                    setFilterKey(filter, inputKeys: keys, key: "inputFaceColorMatrixSaturation", value: 1.15)
+                    setFilterKey(filter, inputKeys: keys, key: "inputFaceColorMatrixFillColor", value: CGColor(red: 0.88, green: 0.90, blue: 0.93, alpha: 0.16))
 
-                    // Subtle ring-shaped elevation shadow (keeps center hole 100% clear).
+                    // Carved ring elevation shadow & deeper inner-rim ambient occlusion.
                     setFilterKey(filter, inputKeys: keys, key: "inputShadowOffset", value: NSValue(size: NSSize(width: 0, height: 6)))
                     setFilterKey(filter, inputKeys: keys, key: "inputShadowAmount", value: 55.0)
                     setFilterKey(filter, inputKeys: keys, key: "inputShadowHeight", value: 0.0)
-                    setFilterKey(filter, inputKeys: keys, key: "inputShadowOpacity", value: 0.08)
-                    setFilterKey(filter, inputKeys: keys, key: "inputShadowRadius", value: 10.0)
-                    setFilterKey(filter, inputKeys: keys, key: "inputRingShadowOffset", value: 10.0)
-                    setFilterKey(filter, inputKeys: keys, key: "inputRingShadowStrokeWidth", value: 3.0)
-                    setFilterKey(filter, inputKeys: keys, key: "inputRingShadowBlurRadius", value: 4.0)
-                    setFilterKey(filter, inputKeys: keys, key: "inputRingShadowOpacity", value: 0.14)
+                    setFilterKey(filter, inputKeys: keys, key: "inputShadowOpacity", value: 0.11)
+                    setFilterKey(filter, inputKeys: keys, key: "inputShadowRadius", value: 11.0)
+                    setFilterKey(filter, inputKeys: keys, key: "inputRingShadowOffset", value: 9.0)
+                    setFilterKey(filter, inputKeys: keys, key: "inputRingShadowStrokeWidth", value: 3.5)
+                    setFilterKey(filter, inputKeys: keys, key: "inputRingShadowBlurRadius", value: 5.0)
+                    setFilterKey(filter, inputKeys: keys, key: "inputRingShadowOpacity", value: 0.22)
 
                     // Internal specular edge response.
-                    setFilterKey(filter, inputKeys: keys, key: "inputKeyFillHighlightAmount", value: 0.60)
-                    setFilterKey(filter, inputKeys: keys, key: "inputKeyFillHighlightHeight", value: 1.2)
+                    setFilterKey(filter, inputKeys: keys, key: "inputKeyFillHighlightAmount", value: 0.68)
+                    setFilterKey(filter, inputKeys: keys, key: "inputKeyFillHighlightHeight", value: 1.3)
                 } else if name == "glassForeground" {
-                    // Very subtle prismatic hint along curved edges (avoid strong rainbow fringing).
-                    setFilterKey(filter, inputKeys: keys, key: "inputAberrationAmount", value: 0.35)
+                    // Barely perceptible optical edge polish (no rainbow fringing).
+                    setFilterKey(filter, inputKeys: keys, key: "inputAberrationAmount", value: 0.15)
                     setFilterKey(filter, inputKeys: keys, key: "inputAberrationHeight", value: 0.0)
-                    setFilterKey(filter, inputKeys: keys, key: "inputAberrationOffset", value: min(10.0, halfWidth * 0.30))
+                    setFilterKey(filter, inputKeys: keys, key: "inputAberrationOffset", value: min(9.0, halfWidth * 0.28))
                     setFilterKey(filter, inputKeys: keys, key: "inputEdgeStart", value: 0.0)
-                    setFilterKey(filter, inputKeys: keys, key: "inputEdgeEnd", value: -min(14.0, halfWidth * 0.42))
+                    setFilterKey(filter, inputKeys: keys, key: "inputEdgeEnd", value: -min(12.0, halfWidth * 0.36))
                     setFilterKey(filter, inputKeys: keys, key: "inputEdgeOpacityEnd", value: 1.0)
                 }
             }
@@ -228,15 +237,15 @@ final class CrystalRingGlassView: NSGlassEffectView {
             let effectObj = effect as AnyObject
             let effectName = String(describing: type(of: effect))
             if effectName == "CASDFGlassDisplacementEffect" {
-                setIfSupported(effectObj, key: "height", value: min(30.0, halfWidth * 0.88))
-                setIfSupported(effectObj, key: "curvature", value: 1.0)
+                setIfSupported(effectObj, key: "height", value: min(14.0, halfWidth * 0.45))
+                setIfSupported(effectObj, key: "curvature", value: 0.95)
             } else if effectName == "CASDFKeyFillHighlightEffect" {
-                setIfSupported(effectObj, key: "keyColor", value: CGColor(red: 1, green: 1, blue: 1, alpha: 0.90))
-                setIfSupported(effectObj, key: "fillColor", value: CGColor(red: 1, green: 1, blue: 1, alpha: 0.78))
-                setIfSupported(effectObj, key: "keyHeight", value: 3.2)
-                setIfSupported(effectObj, key: "fillHeight", value: 3.2)
-                setIfSupported(effectObj, key: "keyAmount", value: 0.65)
-                setIfSupported(effectObj, key: "fillAmount", value: 0.55)
+                setIfSupported(effectObj, key: "keyColor", value: CGColor(red: 1, green: 1, blue: 1, alpha: 0.94))
+                setIfSupported(effectObj, key: "fillColor", value: CGColor(red: 1, green: 1, blue: 1, alpha: 0.82))
+                setIfSupported(effectObj, key: "keyHeight", value: 3.6)
+                setIfSupported(effectObj, key: "fillHeight", value: 3.6)
+                setIfSupported(effectObj, key: "keyAmount", value: 0.72)
+                setIfSupported(effectObj, key: "fillAmount", value: 0.62)
                 setIfSupported(effectObj, key: "keyAngle", value: -0.9)
                 setIfSupported(effectObj, key: "fillAngle", value: 2.24)
                 setIfSupported(effectObj, key: "curvature", value: 1.0)
