@@ -4,22 +4,28 @@ import ScreenCaptureKit
 
 /// Renders a true thick-crystal hollow-ring optical refraction image directly from the
 /// live screen backdrop behind the radial wheel using ScreenCaptureKit.
-///
-/// Unlike a masked `NSGlassEffectView` (which only computes lensing for its unmasked outer
-/// rectangle and smears the interior into uniform gray blur), this renderer models a real
-/// convex torus lens with:
-/// - Strong radial meniscus refraction along BOTH the outer rim and the inner hole wall
-/// - Subtle RGB chromatic dispersion near high-curvature glass edges
-/// - Crisp specular bevel highlights and fine dark glass-thickness outlines
-/// - Transparent hollow center hole (`r < innerRadius`)
 enum GlassRingRenderer {
+    private static var hasRequestedAccess = false
+
     static func captureAndRefract(
         centerPoint: NSPoint,
         outerRadius: CGFloat,
         innerRadius: CGFloat,
         scale: CGFloat = 2.0
     ) async -> NSImage? {
+        let t0 = CFAbsoluteTimeGetCurrent()
+        let hasAccess = CGPreflightScreenCaptureAccess()
+        if !hasAccess {
+            DebugLog.write("GlassRingRenderer: Screen Recording permission is FALSE (hasRequested=\(hasRequestedAccess))")
+            if !hasRequestedAccess {
+                hasRequestedAccess = true
+                _ = CGRequestScreenCaptureAccess()
+            }
+            return nil
+        }
+
         guard let targetScreen = NSScreen.screens.first(where: { $0.frame.contains(centerPoint) }) ?? NSScreen.main else {
+            DebugLog.write("GlassRingRenderer: no target NSScreen found")
             return nil
         }
 
@@ -64,8 +70,7 @@ enum GlassRingRenderer {
             return nil
         }
 
-        // Perform CPU torus-lens refraction off the main actor.
-        return await Task.detached(priority: .userInitiated) {
+        let result = await Task.detached(priority: .userInitiated) {
             refract(
                 backdrop: backdrop,
                 outerRadius: outerRadius,
@@ -74,6 +79,10 @@ enum GlassRingRenderer {
                 scale: effectiveScale
             )
         }.value
+
+        let elapsedMs = Int(((CFAbsoluteTimeGetCurrent() - t0) * 1000.0).rounded())
+        DebugLog.write("GlassRingRenderer: ok=\(result != nil) src=\(backdrop.width)x\(backdrop.height) rect=(\(Int(clampedX)),\(Int(clampedY)),\(Int(clampedW)),\(Int(clampedH))) elapsed=\(elapsedMs)ms")
+        return result
     }
 
     private static func refract(
@@ -109,16 +118,31 @@ enum GlassRingRenderer {
         }
         guard drawnOK else { return nil }
 
+        // Quick diagnostic & blank-frame check.
         var nonZeroAlpha = 0
+        var sumR = 0
+        var sumG = 0
+        var sumB = 0
+        var sampleCount = 0
         let sampleStride = max(1, (srcW * srcH) / 64)
-        var checkIdx = 3
-        while checkIdx < srcBytes.count {
-            if srcBytes[checkIdx] > 8 { nonZeroAlpha += 1 }
+        var checkIdx = 0
+        while checkIdx + 3 < srcBytes.count {
+            let a = Int(srcBytes[checkIdx + 3])
+            if a > 8 {
+                nonZeroAlpha += 1
+                sumR += Int(srcBytes[checkIdx])
+                sumG += Int(srcBytes[checkIdx + 1])
+                sumB += Int(srcBytes[checkIdx + 2])
+                sampleCount += 1
+            }
             checkIdx += sampleStride * 4
         }
         if nonZeroAlpha == 0 {
-            DebugLog.write("GlassRingRenderer: captured backdrop is fully transparent, falling back to NSGlassEffectView")
+            DebugLog.write("GlassRingRenderer: captured backdrop is fully transparent, falling back")
             return nil
+        }
+        if sampleCount > 0 {
+            DebugLog.write("GlassRingRenderer: backdrop avgRGB=(\(sumR / sampleCount),\(sumG / sampleCount),\(sumB / sampleCount))")
         }
 
         var dstBytes = [UInt8](repeating: 0, count: outPx * outPx * 4)
@@ -134,10 +158,10 @@ enum GlassRingRenderer {
         let srcPerOutX = (Float(srcW) * 0.5) / Float(sampleRadius * effectiveScale)
         let srcPerOutY = (Float(srcH) * 0.5) / Float(sampleRadius * effectiveScale)
 
-        // Torus lens optical tuning (matched to thick crystal hollow ring).
-        let maxShiftPx = ringWidth * 0.44
-        let midShiftPx = ringWidth * 0.05
-        let chromaRatio: Float = 0.14
+        // Torus lens optical tuning (strong meniscus curve on BOTH outer rim & inner hole wall).
+        let maxShiftPx = ringWidth * 0.48
+        let midShiftPx = ringWidth * 0.06
+        let chromaRatio: Float = 0.16
 
         // Key light direction (top-left in Quartz Y-down coords).
         let lightX: Float = -0.64
@@ -215,8 +239,7 @@ enum GlassRingRenderer {
                         let u = (t - 0.5) * 2.0
                         let absU = abs(u)
 
-                        // Steep meniscus curvature near both edges bends lines around the rim & inner hole.
-                        let edgePower = powf(absU, 2.35)
+                        let edgePower = powf(absU, 2.2)
                         let signU: Float = u >= 0 ? 1.0 : -1.0
                         let radialShift = (-signU * edgePower * maxShiftPx) + (signU * (1.0 - edgePower) * midShiftPx)
 
@@ -233,55 +256,38 @@ enum GlassRingRenderer {
                         let (r0, _, _, _) = sampleBilinear(baseSX + nx * shiftR * srcPerOutX, baseSY + ny * shiftR * srcPerOutY)
                         let (_, _, b0, _) = sampleBilinear(baseSX + nx * shiftB * srcPerOutX, baseSY + ny * shiftB * srcPerOutY)
 
-                        let blurWeight = (1.0 - edgePower) * 0.16
-                        var cr = r0
-                        var cg = g0
-                        var cb = b0
-                        if blurWeight > 0.01 {
-                            let bOff = Float(effectiveScale) * 1.3
-                            let s1 = sampleBilinear(baseSX + nx * shiftG * srcPerOutX + bOff, baseSY + ny * shiftG * srcPerOutY)
-                            let s2 = sampleBilinear(baseSX + nx * shiftG * srcPerOutX - bOff, baseSY + ny * shiftG * srcPerOutY)
-                            let s3 = sampleBilinear(baseSX + nx * shiftG * srcPerOutX, baseSY + ny * shiftG * srcPerOutY + bOff)
-                            let s4 = sampleBilinear(baseSX + nx * shiftG * srcPerOutX, baseSY + ny * shiftG * srcPerOutY - bOff)
-                            cr = cr * (1.0 - blurWeight) + ((s1.0 + s2.0 + s3.0 + s4.0) * 0.25) * blurWeight
-                            cg = cg * (1.0 - blurWeight) + ((s1.1 + s2.1 + s3.1 + s4.1) * 0.25) * blurWeight
-                            cb = cb * (1.0 - blurWeight) + ((s1.2 + s2.2 + s3.2 + s4.2) * 0.25) * blurWeight
-                        }
+                        var rf = r0 / 255.0
+                        var gf = g0 / 255.0
+                        var bf = b0 / 255.0
 
-                        var rf = cr / 255.0
-                        var gf = cg / 255.0
-                        var bf = cb / 255.0
-
-                        // Cool faint glass veil + Fresnel lift near edges.
-                        let fresnel = powf(absU, 2.8)
-                        let veil: Float = 0.05 + fresnel * 0.13
-                        rf = rf * (1.0 - veil) + 0.97 * veil
+                        // Very subtle cool crystal tint (never washes out backdrop).
+                        let fresnel = powf(absU, 3.0)
+                        let veil: Float = 0.03 + fresnel * 0.08
+                        rf = rf * (1.0 - veil) + 0.96 * veil
                         gf = gf * (1.0 - veil) + 0.98 * veil
                         bf = bf * (1.0 - veil) + 1.00 * veil
 
-                        // Directional specular highlight along outer rim (top-left) and inner wall (bottom-right).
+                        // Crisp glass-thickness bevels & dark edge refraction creases.
                         let dotL = nx * lightX + ny * lightY
-                        let outerBevel = smoothstep(0.84, 0.985, t) * (1.0 - smoothstep(0.985, 1.0, t))
-                        let innerBevel = smoothstep(0.16, 0.015, t) * (1.0 - smoothstep(0.015, 0.0, t))
-
+                        let outerBevel = smoothstep(0.86, 0.982, t) * (1.0 - smoothstep(0.982, 1.0, t))
+                        let innerBevel = smoothstep(0.14, 0.018, t) * (1.0 - smoothstep(0.018, 0.0, t))
                         let topLeftSpec = max(0.0, dotL)
                         let botRightSpec = max(0.0, -dotL)
 
-                        let specOuter = outerBevel * (0.28 + topLeftSpec * 0.52 + botRightSpec * 0.16)
-                        let specInner = innerBevel * (0.22 + botRightSpec * 0.45 + topLeftSpec * 0.14)
+                        let specOuter = outerBevel * (0.24 + topLeftSpec * 0.56 + botRightSpec * 0.14)
+                        let specInner = innerBevel * (0.20 + botRightSpec * 0.48 + topLeftSpec * 0.12)
                         let spec = specOuter + specInner
 
                         rf = min(1.0, rf + spec)
                         gf = min(1.0, gf + spec)
                         bf = min(1.0, bf + spec)
 
-                        // Crisp dark glass-thickness refraction crease near very outer & inner edges.
-                        let outerDark = smoothstep(0.955, 0.992, t) * 0.34
-                        let innerDark = smoothstep(0.045, 0.008, t) * 0.30
+                        let outerDark = smoothstep(0.945, 0.992, t) * 0.42
+                        let innerDark = smoothstep(0.055, 0.008, t) * 0.36
                         let rimShadow = max(outerDark, innerDark)
-                        let innerRingDepth = expf(-powf((t - 0.935) / 0.025, 2.0)) * 0.15
-                        let innerHoleDepth = expf(-powf((t - 0.065) / 0.025, 2.0)) * 0.15
-                        let darken = 1.0 - min(0.52, rimShadow + innerRingDepth + innerHoleDepth)
+                        let innerRingDepth = expf(-powf((t - 0.92) / 0.025, 2.0)) * 0.18
+                        let innerHoleDepth = expf(-powf((t - 0.08) / 0.025, 2.0)) * 0.18
+                        let darken = 1.0 - min(0.56, rimShadow + innerRingDepth + innerHoleDepth)
 
                         rf *= darken
                         gf *= darken
