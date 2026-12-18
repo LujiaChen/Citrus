@@ -96,16 +96,13 @@ private struct RadialSliceCell: View {
                             endPoint: .bottomTrailing
                         )
                     )
-                    .overlay(
-                        shape.stroke(Color.white.opacity(0.60), lineWidth: 0.8)
-                    )
-                    .shadow(color: accentBottom.opacity(0.32), radius: 7, y: 2)
+                    .overlay(shape.stroke(Color.white.opacity(0.55), lineWidth: 0.7))
+                    .shadow(color: accentBottom.opacity(0.30), radius: 6, y: 2)
             } else {
+                // Keep unselected slices crisp and light so they don't muddle the single Liquid Glass layer below.
                 shape
-                    .fill(Color.white.opacity(wheelStyle == .glass ? 0.12 : 0.08))
-                    .overlay(
-                        shape.stroke(Color.white.opacity(wheelStyle == .glass ? 0.35 : 0.12), lineWidth: 0.55)
-                    )
+                    .fill(Color.primary.opacity(wheelStyle == .glass ? 0.035 : 0.06))
+                    .overlay(shape.stroke(Color.white.opacity(0.28), lineWidth: 0.5))
             }
 
             labelView
@@ -150,7 +147,8 @@ struct RadialWheelView: View {
         let ringDiameter = outerR * 2
 
         ZStack {
-            // 1. REAL AppKit NSGlassEffectView circular disc — true WindowServer Liquid Glass refraction!
+            // Single native AppKit NSGlassEffectView (.regular adaptive Liquid Glass).
+            // Per Apple HIG: never stack glass on top of another glass layer.
             if state.wheelStyle == .solid {
                 Circle()
                     .fill(Color(nsColor: .windowBackgroundColor).opacity(0.95))
@@ -159,7 +157,7 @@ struct RadialWheelView: View {
                     .shadow(color: .black.opacity(0.18), radius: 16, y: 6)
                     .position(x: d * 0.5, y: d * 0.5)
             } else if #available(macOS 26.0, *) {
-                NativeGlassView(style: .clear, cornerRadius: outerR, tintColor: nil, interactive: false)
+                NativeGlassView(style: .regular, cornerRadius: outerR, tintColor: nil, interactive: false)
                     .frame(width: ringDiameter, height: ringDiameter)
                     .position(x: d * 0.5, y: d * 0.5)
             } else {
@@ -170,7 +168,7 @@ struct RadialWheelView: View {
                     .position(x: d * 0.5, y: d * 0.5)
             }
 
-            // 2. Slices layered directly inside the real Liquid Glass disc
+            // Slices rendered cleanly INSIDE the single Liquid Glass layer (zero double glass).
             ForEach(Array(state.items.enumerated()), id: \.element.id) { index, item in
                 RadialSliceCell(
                     item: item,
@@ -185,7 +183,7 @@ struct RadialWheelView: View {
                 )
             }
 
-            // 3. Dead-center circular native Liquid Glass hub
+            // Center hub sits cleanly on the same glass layer — NO stacked glass view!
             centerHub(d: d, innerR: innerR)
                 .position(x: d * 0.5, y: d * 0.5)
         }
@@ -195,19 +193,13 @@ struct RadialWheelView: View {
         .animation(.spring(response: 0.16, dampingFraction: 0.84), value: state.isPresented)
     }
 
-    @ViewBuilder
     private func centerHub(d: CGFloat, innerR: CGFloat) -> some View {
         let hubSize = innerR * 1.78
-        ZStack {
-            if #available(macOS 26.0, *), state.wheelStyle == .glass {
-                NativeGlassView(style: .clear, cornerRadius: hubSize * 0.5, tintColor: nil, interactive: false)
-                    .frame(width: hubSize, height: hubSize)
-            } else {
-                Circle()
-                    .fill(Color(nsColor: .controlBackgroundColor).opacity(0.85))
-                    .frame(width: hubSize, height: hubSize)
-                    .overlay(Circle().strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.6))
-            }
+        return ZStack {
+            Circle()
+                .fill(Color.primary.opacity(state.wheelStyle == .glass ? 0.03 : 0.05))
+                .frame(width: hubSize, height: hubSize)
+                .overlay(Circle().strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.55))
 
             if !state.centerTitle.isEmpty {
                 VStack(spacing: 1) {
