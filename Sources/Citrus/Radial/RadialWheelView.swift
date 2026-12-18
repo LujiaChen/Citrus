@@ -73,7 +73,7 @@ private struct RadialSliceCell: View {
     var body: some View {
         let count = Double(max(totalCount, 1))
         let sliceAngle = 360.0 / count
-        let gapDeg: Double = totalCount <= 4 ? 4.4 : 3.2
+        let gapDeg: Double = totalCount <= 4 ? 5.6 : 4.6
         let startDeg = -90.0 + Double(index) * sliceAngle - sliceAngle * 0.5 + gapDeg * 0.5
         let endDeg = startDeg + sliceAngle - gapDeg
         let midRad = (startDeg + endDeg) * 0.5 * Double.pi / 180.0
@@ -81,8 +81,8 @@ private struct RadialSliceCell: View {
         let shape = AnnularWedgeShape(
             startAngle: .degrees(startDeg),
             endAngle: .degrees(endDeg),
-            innerRadius: innerRadius + 5,
-            outerRadius: outerRadius - 5,
+            innerRadius: innerRadius + 8,
+            outerRadius: outerRadius - 8,
             cornerRadius: 11
         )
 
@@ -96,13 +96,34 @@ private struct RadialSliceCell: View {
                             endPoint: .bottomTrailing
                         )
                     )
-                    .overlay(shape.stroke(Color.white.opacity(0.65), lineWidth: 0.8))
+                    .overlay(shape.stroke(Color.white.opacity(0.68), lineWidth: 0.9))
                     .shadow(color: accentBottom.opacity(0.32), radius: 6, y: 2)
             } else {
-                // Crisp bright pearl-white rounded wedges matching Tangerine's contrast on clear glass
+                // Translucent pearl glass wedges (0.30 opacity) so live Liquid Glass refraction shines straight through!
                 shape
-                    .fill(Color.white.opacity(wheelStyle == .glass ? 0.80 : 0.92))
-                    .overlay(shape.stroke(Color.black.opacity(0.10), lineWidth: 0.55))
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(wheelStyle == .glass ? 0.40 : 0.92),
+                                Color.white.opacity(wheelStyle == .glass ? 0.22 : 0.86)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                    .overlay(
+                        shape.stroke(
+                            LinearGradient(
+                                colors: [
+                                    .white.opacity(wheelStyle == .glass ? 0.82 : 0.25),
+                                    .black.opacity(wheelStyle == .glass ? 0.10 : 0.12)
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ),
+                            lineWidth: 0.75
+                        )
+                    )
             }
 
             labelView
@@ -154,7 +175,6 @@ struct RadialWheelView: View {
         )
 
         ZStack {
-            // 1. TRUE HOLLOW RING using native AppKit NSGlassEffectView (.clear) + even-odd hole mask!
             if state.wheelStyle == .solid {
                 ringOutline
                     .fill(Color(nsColor: .windowBackgroundColor).opacity(0.95))
@@ -171,13 +191,17 @@ struct RadialWheelView: View {
                 .frame(width: ringDiameter, height: ringDiameter)
                 .position(x: d * 0.5, y: d * 0.5)
 
-                // Razor-thin specular edges on both outer rim and inner cutout hole
+                // Crisp thick-cut optical glass rim edges
                 Circle()
-                    .strokeBorder(Color.white.opacity(0.65), lineWidth: 0.8)
+                    .strokeBorder(Color.white.opacity(0.82), lineWidth: 1.0)
+                    .frame(width: ringDiameter - 1, height: ringDiameter - 1)
+                    .position(x: d * 0.5, y: d * 0.5)
+                Circle()
+                    .strokeBorder(Color.black.opacity(0.16), lineWidth: 0.65)
                     .frame(width: ringDiameter, height: ringDiameter)
                     .position(x: d * 0.5, y: d * 0.5)
                 Circle()
-                    .strokeBorder(Color.black.opacity(0.14), lineWidth: 0.6)
+                    .strokeBorder(Color.black.opacity(0.16), lineWidth: 0.65)
                     .frame(width: innerR * 2, height: innerR * 2)
                     .position(x: d * 0.5, y: d * 0.5)
             } else {
@@ -187,7 +211,6 @@ struct RadialWheelView: View {
                     .frame(width: d, height: d)
             }
 
-            // 2. Crisp rounded wedges inside the clear glass ring
             ForEach(Array(state.items.enumerated()), id: \.element.id) { index, item in
                 RadialSliceCell(
                     item: item,
@@ -201,8 +224,6 @@ struct RadialWheelView: View {
                     isConversionWheel: state.isConversionWheel
                 )
             }
-
-            // 3. Center stays COMPLETELY HOLLOW so the dragged Finder file shows right through!
         }
         .frame(width: d, height: d)
         .scaleEffect(state.isPresented ? 1.0 : 0.88)
