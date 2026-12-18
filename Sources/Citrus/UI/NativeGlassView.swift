@@ -183,20 +183,23 @@ final class CrystalRingGlassView: NSGlassEffectView {
                 let keys = Set((filter.value(forKey: "inputKeys") as? [String]) ?? [])
 
                 if name == "glassBackground" {
-                    // Subtle frosted crystal tray: softly diffuses raw text across the flat ring
-                    // so there is no distracting double-ghosting, while keeping the curved outer
-                    // and inner walls liquid and glossy like Tangerine.
-                    setFilterKey(filter, inputKeys: keys, key: "inputBlurRadius", value: 4.5)
-                    setFilterKey(filter, inputKeys: keys, key: "inputBlurOpacity0", value: 0.85)
-                    setFilterKey(filter, inputKeys: keys, key: "inputBlurOpacity1", value: 0.85)
-                    setFilterKey(filter, inputKeys: keys, key: "inputBlurOpacity2", value: 0.85)
-                    setFilterKey(filter, inputKeys: keys, key: "inputBlurOpacity3", value: 0.85)
+                    // Dual-zone optics matching Tangerine:
+                    // - Outer & inner curved walls (0–5pt from edge): 0 blur, razor-sharp liquid lens.
+                    // - Flat interior under the buttons (>=14pt inward): soft 9pt blur that diffuses
+                    //   underlying text into smooth clouds instead of printing sharp letters through.
+                    setFilterKey(filter, inputKeys: keys, key: "inputBlurRadius", value: 9.0)
+                    setFilterKey(filter, inputKeys: keys, key: "inputBlurDistance0", value: -14.0)
+                    setFilterKey(filter, inputKeys: keys, key: "inputBlurDistance1", value: -5.0)
+                    setFilterKey(filter, inputKeys: keys, key: "inputBlurOpacity0", value: 1.0)
+                    setFilterKey(filter, inputKeys: keys, key: "inputBlurOpacity1", value: 0.0)
+                    setFilterKey(filter, inputKeys: keys, key: "inputBlurOpacity2", value: 0.0)
+                    setFilterKey(filter, inputKeys: keys, key: "inputBlurOpacity3", value: 0.0)
 
                     // Concentrate refraction into the narrow curved outer & inner bevels.
-                    setFilterKey(filter, inputKeys: keys, key: "inputInnerRefractionAmount", value: -68.0)
-                    setFilterKey(filter, inputKeys: keys, key: "inputInnerRefractionHeight", value: min(14.0, halfWidth * 0.48))
-                    setFilterKey(filter, inputKeys: keys, key: "inputOuterRefractionAmount", value: 6.0)
-                    setFilterKey(filter, inputKeys: keys, key: "inputOuterRefractionHeight", value: 10.0)
+                    setFilterKey(filter, inputKeys: keys, key: "inputInnerRefractionAmount", value: -72.0)
+                    setFilterKey(filter, inputKeys: keys, key: "inputInnerRefractionHeight", value: min(16.0, halfWidth * 0.50))
+                    setFilterKey(filter, inputKeys: keys, key: "inputOuterRefractionAmount", value: 8.0)
+                    setFilterKey(filter, inputKeys: keys, key: "inputOuterRefractionHeight", value: 12.0)
                     setFilterKey(filter, inputKeys: keys, key: "inputRefractionOpacity", value: 0.0)
 
                     // Cool silver-gray crystal body tint so the glass tray has clear sculpted volume
@@ -204,7 +207,7 @@ final class CrystalRingGlassView: NSGlassEffectView {
                     setFilterKey(filter, inputKeys: keys, key: "inputFaceColorMatrixWhite", value: 0.94)
                     setFilterKey(filter, inputKeys: keys, key: "inputFaceColorMatrixBlack", value: 0.08)
                     setFilterKey(filter, inputKeys: keys, key: "inputFaceColorMatrixSaturation", value: 1.15)
-                    setFilterKey(filter, inputKeys: keys, key: "inputFaceColorMatrixFillColor", value: CGColor(red: 0.88, green: 0.90, blue: 0.93, alpha: 0.16))
+                    setFilterKey(filter, inputKeys: keys, key: "inputFaceColorMatrixFillColor", value: CGColor(red: 0.88, green: 0.90, blue: 0.93, alpha: 0.14))
 
                     // Carved ring elevation shadow & deeper inner-rim ambient occlusion.
                     setFilterKey(filter, inputKeys: keys, key: "inputShadowOffset", value: NSValue(size: NSSize(width: 0, height: 6)))
