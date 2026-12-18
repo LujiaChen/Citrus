@@ -1,0 +1,203 @@
+import AppKit
+import SwiftUI
+import AVFoundation
+
+@MainActor
+final class TrimEditorState: ObservableObject {
+    @Published var sourceURL: URL?
+    @Published var duration: Double = 0
+    @Published var startTime: Double = 0
+    @Published var endTime: Double = 0
+    @Published var isProcessing: Bool = false
+    @Published var errorMessage: String?
+
+    var clipDuration: Double { max(0.1, endTime - startTime) }
+}
+
+@MainActor
+final class TrimEditorController {
+    static let shared = TrimEditorController()
+
+    private let state = TrimEditorState()
+    private var window: NSWindow?
+
+    func show(for url: URL) {
+        state.sourceURL = url
+        state.duration = 60.0
+        state.startTime = 0
+        state.endTime = 60.0
+        state.isProcessing = false
+        state.errorMessage = nil
+
+        let asset = AVURLAsset(url: url)
+        Task { @MainActor in
+            if let cmDur = try? await asset.load(.duration) {
+                let dur = CMTimeGetSeconds(cmDur)
+                if dur.isFinite && dur > 0.1, self.state.sourceURL == url {
+                    self.state.duration = dur
+                    self.state.startTime = 0
+                    self.state.endTime = dur
+                }
+            }
+        }
+
+        if window == nil {
+            let root = TrimEditorView(
+                state: state,
+                onSave: { [weak self] in self?.performTrim() },
+                onClose: { [weak self] in self?.window?.close() }
+            )
+            let w = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 460, height: 260),
+                styleMask: [.titled, .closable],
+                backing: .buffered,
+                defer: false
+            )
+            w.title = "Trim"
+            w.isReleasedWhenClosed = false
+            w.level = .floating
+            w.contentView = NSHostingView(rootView: root)
+            w.center()
+            self.window = w
+        }
+
+        window?.title = "Trim — \(url.lastPathComponent)"
+        window?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func performTrim() {
+        guard let url = state.sourceURL, !state.isProcessing else { return }
+        guard let ffmpeg = ToolLocator.ffmpeg else {
+            state.errorMessage = "Missing ffmpeg (install via: brew install ffmpeg)"
+            return
+        }
+        let start = max(0, state.startTime)
+        let end = max(start + 0.1, state.endTime)
+        let ext = url.pathExtension.isEmpty ? "mp4" : url.pathExtension
+        let dest = ToolsEngine.uniqueOutputURL(for: url, suffix: "_trimmed", newExtension: ext)
+
+        state.isProcessing = true
+        state.errorMessage = nil
+
+        let startStr = String(format: "%.3f", start)
+        let durStr = String(format: "%.3f", end - start)
+
+        Task.detached(priority: .userInitiated) {
+            do {
+                try ConversionEngine.runProcess(
+                    executable: ffmpeg,
+                    arguments: ["-y", "-ss", startStr, "-i", url.path, "-t", durStr, "-c", "copy", dest.path]
+                )
+                await MainActor.run {
+                    self.state.isProcessing = false
+                    Feedback.success()
+                    if AppSettings.shared.revealInFinder {
+                        NSWorkspace.shared.activateFileViewerSelecting([dest])
+                    }
+                    self.window?.close()
+                }
+            } catch {
+                await MainActor.run {
+                    self.state.isProcessing = false
+                    self.state.errorMessage = error.localizedDescription
+                }
+            }
+        }
+    }
+}
+
+private struct TrimEditorView: View {
+    @ObservedObject var state: TrimEditorState
+    let onSave: () -> Void
+    let onClose: () -> Void
+
+    private func fmt(_ secs: Double) -> String {
+        let total = max(0, secs)
+        let mins = Int(total) / 60
+        let rem = total - Double(mins * 60)
+        return String(format: "%02d:%05.2f", mins, rem)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            if let url = state.sourceURL {
+                HStack {
+                    Image(systemName: "scissors")
+                        .foregroundStyle(Color(red: 1.0, green: 0.42, blue: 0.16))
+                    Text(url.lastPathComponent)
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .lineLimit(1)
+                    Spacer()
+                    Text("Total \(fmt(state.duration))")
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Divider()
+
+            VStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("Start")
+                            .font(.system(size: 12, weight: .medium))
+                        Spacer()
+                        Text(fmt(state.startTime))
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    }
+                    Slider(value: Binding(
+                        get: { state.startTime },
+                        set: { state.startTime = min($0, max(0, state.endTime - 0.1)) }
+                    ), in: 0...max(0.2, state.duration))
+                }
+
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("End")
+                            .font(.system(size: 12, weight: .medium))
+                        Spacer()
+                        Text(fmt(state.endTime))
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    }
+                    Slider(value: Binding(
+                        get: { state.endTime },
+                        set: { state.endTime = max($0, min(state.duration, state.startTime + 0.1)) }
+                    ), in: 0...max(0.2, state.duration))
+                }
+            }
+
+            if let err = state.errorMessage {
+                Text(err)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.red)
+                    .lineLimit(2)
+            }
+
+            HStack {
+                Text("Clip: \(fmt(state.clipDuration))")
+                    .font(.system(size: 12, weight: .medium, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("Cancel", action: onClose)
+                    .buttonStyle(.bordered)
+                    .keyboardShortcut(.cancelAction)
+                Button(action: onSave) {
+                    if state.isProcessing {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Text("Save Trim")
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(Color(red: 1.0, green: 0.42, blue: 0.16))
+                .disabled(state.isProcessing)
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(18)
+        .frame(width: 460)
+    }
+}

@@ -1,0 +1,213 @@
+import AppKit
+import SwiftUI
+import PDFKit
+
+@MainActor
+final class WatermarkState: ObservableObject {
+    @Published var sourceURL: URL?
+    @Published var pagePreview: NSImage?
+    @Published var pageCount: Int = 0
+    @Published var text: String = "CONFIDENTIAL"
+    @Published var opacity: Double = 0.25
+    @Published var fontSize: Double = 52
+    @Published var angle: Double = -35
+    @Published var colorIndex: Int = 0
+
+    static let colors: [(name: String, ns: NSColor, swiftUI: Color)] = [
+        ("Gray", .darkGray, .gray),
+        ("Red", .systemRed, .red),
+        ("Blue", .systemBlue, .blue),
+        ("Orange", NSColor(red: 0.95, green: 0.40, blue: 0.12, alpha: 1), .orange),
+        ("Black", .black, .black)
+    ]
+
+    var currentNSColor: NSColor {
+        Self.colors[min(max(colorIndex, 0), Self.colors.count - 1)].ns.withAlphaComponent(CGFloat(opacity))
+    }
+}
+
+@MainActor
+final class WatermarkEditorController {
+    static let shared = WatermarkEditorController()
+
+    private let state = WatermarkState()
+    private var window: NSWindow?
+
+    func show(for url: URL) {
+        guard let doc = PDFDocument(url: url), let page = doc.page(at: 0) else {
+            DebugLog.write("Watermark: could not open PDF \(url.lastPathComponent)")
+            return
+        }
+        state.sourceURL = url
+        state.pageCount = doc.pageCount
+        let bounds = page.bounds(for: .mediaBox)
+        state.pagePreview = page.thumbnail(of: NSSize(width: bounds.width, height: bounds.height), for: .mediaBox)
+
+        if window == nil {
+            let root = WatermarkEditorView(
+                state: state,
+                onSave: { [weak self] in self?.saveWatermarked() },
+                onClose: { [weak self] in self?.window?.close() }
+            )
+            let w = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 700, height: 500),
+                styleMask: [.titled, .closable, .resizable],
+                backing: .buffered,
+                defer: false
+            )
+            w.minSize = NSSize(width: 600, height: 420)
+            w.title = "Watermark PDF"
+            w.isReleasedWhenClosed = false
+            w.level = .floating
+            w.contentView = NSHostingView(rootView: root)
+            w.center()
+            self.window = w
+        }
+
+        window?.title = "Watermark — \(url.lastPathComponent)"
+        window?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func saveWatermarked() {
+        guard let url = state.sourceURL, let doc = PDFDocument(url: url) else { return }
+        let wmText = state.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !wmText.isEmpty else { return }
+
+        let dest = ToolsEngine.uniqueOutputURL(for: url, suffix: "_watermarked", newExtension: "pdf")
+        var mediaBox = doc.page(at: 0)?.bounds(for: .mediaBox) ?? CGRect(x: 0, y: 0, width: 612, height: 792)
+        guard let pdfCtx = CGContext(dest as CFURL, mediaBox: &mediaBox, nil) else { return }
+
+        let font = NSFont.systemFont(ofSize: CGFloat(state.fontSize), weight: .bold)
+        let color = state.currentNSColor
+        let radians = CGFloat(state.angle) * .pi / 180.0
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .foregroundColor: color
+        ]
+        let str = wmText as NSString
+        let textSize = str.size(withAttributes: attrs)
+
+        for i in 0..<doc.pageCount {
+            guard let page = doc.page(at: i) else { continue }
+            let box = page.bounds(for: .mediaBox)
+            pdfCtx.beginPDFPage([kCGPDFContextMediaBox as String: box] as CFDictionary)
+            page.draw(with: .mediaBox, to: pdfCtx)
+
+            let nsCtx = NSGraphicsContext(cgContext: pdfCtx, flipped: false)
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = nsCtx
+            pdfCtx.saveGState()
+            pdfCtx.translateBy(x: box.midX, y: box.midY)
+            pdfCtx.rotate(by: radians)
+            str.draw(at: NSPoint(x: -textSize.width * 0.5, y: -textSize.height * 0.5), withAttributes: attrs)
+            pdfCtx.restoreGState()
+            NSGraphicsContext.restoreGraphicsState()
+
+            pdfCtx.endPDFPage()
+        }
+        pdfCtx.closePDF()
+
+        Feedback.success()
+        if AppSettings.shared.revealInFinder {
+            NSWorkspace.shared.activateFileViewerSelecting([dest])
+        }
+        window?.close()
+    }
+}
+
+private struct WatermarkEditorView: View {
+    @ObservedObject var state: WatermarkState
+    let onSave: () -> Void
+    let onClose: () -> Void
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ZStack {
+                Color(nsColor: .underPageBackgroundColor)
+                if let preview = state.pagePreview {
+                    Image(nsImage: preview)
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .background(Color.white)
+                        .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
+                        .overlay(
+                            Text(state.text)
+                                .font(.system(size: CGFloat(state.fontSize) * 0.65, weight: .bold))
+                                .foregroundStyle(WatermarkState.colors[state.colorIndex].swiftUI.opacity(state.opacity))
+                                .rotationEffect(.degrees(-state.angle))
+                                .lineLimit(1)
+                        )
+                        .padding(28)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 14) {
+                Text("Watermark Text")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                TextField("Text", text: $state.text)
+                    .textFieldStyle(.roundedBorder)
+
+                HStack(spacing: 8) {
+                    ForEach(0..<WatermarkState.colors.count, id: \.self) { i in
+                        Circle()
+                            .fill(WatermarkState.colors[i].swiftUI)
+                            .frame(width: 20, height: 20)
+                            .overlay(
+                                Circle()
+                                    .strokeBorder(state.colorIndex == i ? Color.primary : Color.black.opacity(0.18), lineWidth: state.colorIndex == i ? 2.0 : 0.7)
+                            )
+                            .onTapGesture { state.colorIndex = i }
+                    }
+                }
+
+                Divider()
+
+                sliderRow("Opacity", $state.opacity, 0.05...0.9, isPercent: true)
+                sliderRow("Size", $state.fontSize, 20...110, unit: "pt")
+                sliderRow("Angle", $state.angle, -90...90, unit: "°")
+
+                Text("Applies to all \(state.pageCount) page\(state.pageCount == 1 ? "" : "s")")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+
+                Spacer()
+
+                VStack(spacing: 8) {
+                    Button(action: onSave) {
+                        Text("Save PDF")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Color(red: 1.0, green: 0.42, blue: 0.16))
+                    .disabled(state.text.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .keyboardShortcut(.defaultAction)
+
+                    Button("Cancel", action: onClose)
+                        .buttonStyle(.bordered)
+                        .frame(maxWidth: .infinity)
+                        .keyboardShortcut(.cancelAction)
+                }
+            }
+            .padding(18)
+            .frame(width: 230)
+        }
+    }
+
+    private func sliderRow(_ title: String, _ value: Binding<Double>, _ range: ClosedRange<Double>, unit: String = "", isPercent: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack {
+                Text(title).font(.system(size: 12, weight: .medium))
+                Spacer()
+                Text(isPercent ? "\(Int((value.wrappedValue * 100).rounded()))%" : "\(Int(value.wrappedValue.rounded()))\(unit)")
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .foregroundStyle(.secondary)
+            }
+            Slider(value: value, in: range)
+        }
+    }
+}

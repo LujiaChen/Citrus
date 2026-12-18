@@ -87,6 +87,14 @@ enum ActionExecutor {
             CropEditorController.shared.show(for: first)
         case .redact:
             RedactEditorController.shared.show(for: first)
+        case .annotate:
+            AnnotateEditorController.shared.show(for: first)
+        case .trim:
+            TrimEditorController.shared.show(for: first)
+        case .watermark:
+            WatermarkEditorController.shared.show(for: first)
+        case .signature:
+            SignPDFEditorController.shared.show(for: first)
         case .compress:
             runBackgroundTool(urls: urls, label: "COMPRESS") { url in
                 [try ToolsEngine.compress(source: url)]
@@ -117,8 +125,6 @@ enum ActionExecutor {
             runBackgroundTool(urls: urls, label: "SPLIT") { url in
                 try ToolsEngine.splitPDF(source: url)
             }
-        default:
-            DebugLog.write("Tool \(tool.label) queued for interactive editor (Batch 2)")
         }
     }
 
