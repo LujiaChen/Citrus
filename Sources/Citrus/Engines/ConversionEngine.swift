@@ -1,0 +1,355 @@
+import Foundation
+import AppKit
+import ImageIO
+import UniformTypeIdentifiers
+import PDFKit
+
+enum ConversionError: LocalizedError {
+    case unsupported(String)
+    case missingTool(String)
+    case processFailed(String)
+    case ioFailed(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .unsupported(let msg): return "Unsupported conversion: \(msg)"
+        case .missingTool(let name): return "Missing tool: \(name)"
+        case .processFailed(let msg): return msg
+        case .ioFailed(let msg): return msg
+        }
+    }
+}
+
+struct ConversionResult {
+    let sourceURL: URL
+    let outputURLs: [URL]
+}
+
+enum ConversionEngine {
+    static func convert(
+        source: URL,
+        to target: FileFormat,
+        jpegQuality: Double = 0.85,
+        preserveMetadata: Bool = true
+    ) throws -> ConversionResult {
+        guard let sourceFormat = FileFormat.detect(from: source) else {
+            throw ConversionError.unsupported(source.pathExtension)
+        }
+
+        // PDF -> Images / TXT
+        if sourceFormat == .pdf {
+            return try convertPDF(source: source, to: target, jpegQuality: jpegQuality)
+        }
+
+        // Images -> PDF
+        if sourceFormat.category == .image && target == .pdf {
+            let out = try convertImageToPDF(source: source)
+            return ConversionResult(sourceURL: source, outputURLs: [out])
+        }
+
+        // Images -> Images
+        if sourceFormat.category == .image && target.category == .image {
+            let out = try convertImage(
+                source: source,
+                sourceFormat: sourceFormat,
+                to: target,
+                jpegQuality: jpegQuality,
+                preserveMetadata: preserveMetadata
+            )
+            return ConversionResult(sourceURL: source, outputURLs: [out])
+        }
+
+        // Video / Audio -> ffmpeg
+        if sourceFormat.category == .video || sourceFormat.category == .audio {
+            let out = try convertMediaWithFFmpeg(source: source, to: target)
+            return ConversionResult(sourceURL: source, outputURLs: [out])
+        }
+
+        // Subtitles SRT <-> VTT <-> TXT
+        if sourceFormat.category == .subtitle {
+            let out = try convertSubtitle(source: source, sourceFormat: sourceFormat, to: target)
+            return ConversionResult(sourceURL: source, outputURLs: [out])
+        }
+
+        // Plain TXT <-> MD
+        if (sourceFormat == .txt && target == .md) || (sourceFormat == .md && target == .txt) {
+            let dest = uniqueOutputURL(for: source, newExtension: target.fileExtension)
+            try FileManager.default.copyItem(at: source, to: dest)
+            return ConversionResult(sourceURL: source, outputURLs: [dest])
+        }
+
+        throw ConversionError.unsupported("\(sourceFormat.label) → \(target.label)")
+    }
+
+    // MARK: - Helpers
+
+    static func uniqueOutputURL(for source: URL, newExtension: String, suffix: String = "") -> URL {
+        let dir = source.deletingLastPathComponent()
+        let base = source.deletingPathExtension().lastPathComponent + suffix
+        let fm = FileManager.default
+        var candidate = dir.appendingPathComponent(base).appendingPathExtension(newExtension)
+        var counter = 2
+        while fm.fileExists(atPath: candidate.path) {
+            candidate = dir.appendingPathComponent("\(base) (\(counter))").appendingPathExtension(newExtension)
+            counter += 1
+        }
+        return candidate
+    }
+
+    static func uniqueOutputFolder(for source: URL, suffix: String) -> URL {
+        let dir = source.deletingLastPathComponent()
+        let base = source.deletingPathExtension().lastPathComponent + suffix
+        let fm = FileManager.default
+        var candidate = dir.appendingPathComponent(base, isDirectory: true)
+        var counter = 2
+        while fm.fileExists(atPath: candidate.path) {
+            candidate = dir.appendingPathComponent("\(base) (\(counter))", isDirectory: true)
+            counter += 1
+        }
+        return candidate
+    }
+
+    // MARK: - Images
+
+    private static func convertImage(
+        source: URL,
+        sourceFormat: FileFormat,
+        to target: FileFormat,
+        jpegQuality: Double,
+        preserveMetadata: Bool
+    ) throws -> URL {
+        let dest = uniqueOutputURL(for: source, newExtension: target.fileExtension)
+
+        // Use ffmpeg for WebP, AVIF, or SVG inputs/outputs for maximum reliability.
+        if sourceFormat == .webp || sourceFormat == .avif || sourceFormat == .svg
+            || target == .webp || target == .avif || target == .gif {
+            if let ffmpeg = ToolLocator.ffmpeg {
+                var args = ["-y", "-i", source.path]
+                if target == .webp {
+                    args += ["-q:v", "\(Int(jpegQuality * 100))"]
+                } else if target == .avif {
+                    args += ["-crf", "\(Int((1.0 - jpegQuality) * 40 + 18))"]
+                } else if target == .jpg {
+                    args += ["-q:v", "2"]
+                }
+                if !preserveMetadata {
+                    args += ["-map_metadata", "-1"]
+                }
+                args.append(dest.path)
+                try runProcess(executable: ffmpeg, arguments: args)
+                return dest
+            }
+        }
+
+        // Native ImageIO path for JPG, PNG, HEIC, TIFF, GIF
+        guard let imageSource = CGImageSourceCreateWithURL(source as CFURL, nil),
+              let cgImage = CGImageSourceCreateImageAtIndex(imageSource, 0, nil) else {
+            throw ConversionError.ioFailed("Failed to decode image \(source.lastPathComponent)")
+        }
+
+        let utType: UTType
+        switch target {
+        case .jpg: utType = .jpeg
+        case .png: utType = .png
+        case .heic: utType = .heic
+        case .tiff: utType = .tiff
+        case .gif: utType = .gif
+        default:
+            throw ConversionError.unsupported("ImageIO target \(target.label)")
+        }
+
+        guard let destination = CGImageDestinationCreateWithURL(dest as CFURL, utType.identifier as CFString, 1, nil) else {
+            throw ConversionError.ioFailed("Failed to create image destination for \(target.label)")
+        }
+
+        var props: [CFString: Any] = [:]
+        if preserveMetadata, let meta = CGImageSourceCopyPropertiesAtIndex(imageSource, 0, nil) as? [CFString: Any] {
+            props = meta
+        }
+        if target == .jpg || target == .heic {
+            props[kCGImageDestinationLossyCompressionQuality] = jpegQuality
+        }
+        CGImageDestinationAddImage(destination, cgImage, props as CFDictionary)
+        guard CGImageDestinationFinalize(destination) else {
+            throw ConversionError.ioFailed("Failed to write \(dest.lastPathComponent)")
+        }
+        return dest
+    }
+
+    private static func convertImageToPDF(source: URL) throws -> URL {
+        guard let image = NSImage(contentsOf: source),
+              let page = PDFPage(image: image) else {
+            throw ConversionError.ioFailed("Cannot build PDF from \(source.lastPathComponent)")
+        }
+        let doc = PDFDocument()
+        doc.insert(page, at: 0)
+        let dest = uniqueOutputURL(for: source, newExtension: "pdf")
+        guard doc.write(to: dest) else {
+            throw ConversionError.ioFailed("Failed to write PDF \(dest.lastPathComponent)")
+        }
+        return dest
+    }
+
+    // MARK: - PDF
+
+    private static func convertPDF(source: URL, to target: FileFormat, jpegQuality: Double) throws -> ConversionResult {
+        guard let doc = PDFDocument(url: source) else {
+            throw ConversionError.ioFailed("Cannot open PDF \(source.lastPathComponent)")
+        }
+
+        if target == .txt {
+            let dest = uniqueOutputURL(for: source, newExtension: "txt")
+            let text = doc.string ?? ""
+            try text.write(to: dest, atomically: true, encoding: .utf8)
+            return ConversionResult(sourceURL: source, outputURLs: [dest])
+        }
+
+        guard target == .jpg || target == .png else {
+            throw ConversionError.unsupported("PDF → \(target.label)")
+        }
+
+        let pageCount = doc.pageCount
+        var outputs: [URL] = []
+
+        let outputDir: URL
+        if pageCount > 1 {
+            outputDir = uniqueOutputFolder(for: source, suffix: " pages")
+            try FileManager.default.createDirectory(at: outputDir, withIntermediateDirectories: true)
+        } else {
+            outputDir = source.deletingLastPathComponent()
+        }
+
+        for i in 0..<pageCount {
+            guard let page = doc.page(at: i) else { continue }
+            let bounds = page.bounds(for: .mediaBox)
+            let scale: CGFloat = 2.0
+            let size = NSSize(width: bounds.width * scale, height: bounds.height * scale)
+            let img = page.thumbnail(of: size, for: .mediaBox)
+            guard let tiff = img.tiffRepresentation,
+                  let bitmap = NSBitmapImageRep(data: tiff) else { continue }
+
+            let data: Data?
+            if target == .jpg {
+                data = bitmap.representation(using: .jpeg, properties: [.compressionFactor: jpegQuality])
+            } else {
+                data = bitmap.representation(using: .png, properties: [:])
+            }
+            guard let outData = data else { continue }
+
+            let dest: URL
+            if pageCount > 1 {
+                let name = String(format: "page_%03d.%@", i + 1, target.fileExtension)
+                dest = outputDir.appendingPathComponent(name)
+            } else {
+                dest = uniqueOutputURL(for: source, newExtension: target.fileExtension)
+            }
+            try outData.write(to: dest)
+            outputs.append(dest)
+        }
+
+        return ConversionResult(sourceURL: source, outputURLs: outputs)
+    }
+
+    // MARK: - Video & Audio (FFmpeg)
+
+    private static func convertMediaWithFFmpeg(source: URL, to target: FileFormat) throws -> URL {
+        guard let ffmpeg = ToolLocator.ffmpeg else {
+            throw ConversionError.missingTool("ffmpeg (expected at /opt/homebrew/bin/ffmpeg)")
+        }
+        let dest = uniqueOutputURL(for: source, newExtension: target.fileExtension)
+        var args = ["-y", "-i", source.path]
+
+        switch target {
+        case .gif:
+            args += ["-vf", "fps=12,scale=640:-1:flags=lanczos", "-loop", "0"]
+        case .mp3:
+            args += ["-vn", "-codec:a", "libmp3lame", "-qscale:a", "2"]
+        case .m4a:
+            args += ["-vn", "-codec:a", "aac", "-b:a", "192k"]
+        case .wav:
+            args += ["-vn", "-codec:a", "pcm_s16le"]
+        case .flac:
+            args += ["-vn", "-codec:a", "flac"]
+        case .ogg:
+            args += ["-vn", "-codec:a", "libvorbis", "-q:a", "5"]
+        case .opus:
+            args += ["-vn", "-codec:a", "libopus", "-b:a", "128k"]
+        case .mp4:
+            args += ["-c:v", "libx264", "-crf", "22", "-preset", "medium", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart"]
+        case .mov:
+            args += ["-c:v", "libx264", "-crf", "20", "-c:a", "aac"]
+        case .webm:
+            args += ["-c:v", "libvpx-vp9", "-crf", "30", "-b:v", "0", "-c:a", "libopus"]
+        case .mkv:
+            args += ["-c", "copy"]
+        default:
+            break
+        }
+
+        args.append(dest.path)
+        try runProcess(executable: ffmpeg, arguments: args)
+        return dest
+    }
+
+    // MARK: - Subtitles
+
+    private static func convertSubtitle(source: URL, sourceFormat: FileFormat, to target: FileFormat) throws -> URL {
+        let content = try String(contentsOf: source, encoding: .utf8)
+        let dest = uniqueOutputURL(for: source, newExtension: target.fileExtension)
+
+        let converted: String
+        switch (sourceFormat, target) {
+        case (.srt, .vtt):
+            let body = content.replacingOccurrences(
+                of: #"(\d{2}:\d{2}:\d{2}),(\d{3})"#,
+                with: "$1.$2",
+                options: .regularExpression
+            )
+            converted = "WEBVTT\n\n" + body
+        case (.vtt, .srt):
+            var body = content.replacingOccurrences(of: #"^WEBVTT[^\n]*\n+"#, with: "", options: .regularExpression)
+            body = body.replacingOccurrences(
+                of: #"(\d{2}:\d{2}:\d{2})\.(\d{3})"#,
+                with: "$1,$2",
+                options: .regularExpression
+            )
+            converted = body
+        case (_, .txt):
+            var text = content.replacingOccurrences(of: #"^WEBVTT[^\n]*\n+"#, with: "", options: .regularExpression)
+            text = text.replacingOccurrences(of: #"(?m)^\d+\s*$"#, with: "", options: .regularExpression)
+            text = text.replacingOccurrences(of: #"(?m)^.*-->.*$"#, with: "", options: .regularExpression)
+            converted = text.components(separatedBy: .newlines)
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }
+                .joined(separator: "\n")
+        default:
+            throw ConversionError.unsupported("\(sourceFormat.label) → \(target.label)")
+        }
+
+        try converted.write(to: dest, atomically: true, encoding: .utf8)
+        return dest
+    }
+
+    // MARK: - Subprocess
+
+    static func runProcess(executable: String, arguments: [String]) throws {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: executable)
+        proc.arguments = arguments
+
+        let stderrPipe = Pipe()
+        proc.standardError = stderrPipe
+        proc.standardOutput = Pipe()
+
+        try proc.run()
+        proc.waitUntilExit()
+
+        if proc.terminationStatus != 0 {
+            let errData = stderrPipe.fileHandleForReading.readDataToEndOfFile()
+            let errText = String(data: errData, encoding: .utf8)?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? "Process exited with code \(proc.terminationStatus)"
+            let tail = String(errText.suffix(240))
+            throw ConversionError.processFailed(tail)
+        }
+    }
+}
