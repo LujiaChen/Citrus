@@ -29,6 +29,7 @@ swiftc -O -swift-version 5 \
     -framework PDFKit \
     -framework Vision \
     -framework ServiceManagement \
+    -framework ScreenCaptureKit \
     "${SWIFT_FILES[@]}" \
     -o "$BUILD_BIN"
 

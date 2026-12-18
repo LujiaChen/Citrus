@@ -54,6 +54,7 @@ final class RadialWheelState: ObservableObject {
     @Published var diameter: CGFloat = 236
     @Published var isConversionWheel: Bool = true
     @Published var isPresented: Bool = false
+    @Published var refractedRingImage: NSImage? = nil
 }
 
 private struct RadialSliceCell: View {
@@ -73,7 +74,7 @@ private struct RadialSliceCell: View {
     var body: some View {
         let count = Double(max(totalCount, 1))
         let sliceAngle = 360.0 / count
-        let gapDeg: Double = totalCount <= 4 ? 5.6 : 4.6
+        let gapDeg: Double = totalCount <= 4 ? 5.2 : 4.2
         let startDeg = -90.0 + Double(index) * sliceAngle - sliceAngle * 0.5 + gapDeg * 0.5
         let endDeg = startDeg + sliceAngle - gapDeg
         let midRad = (startDeg + endDeg) * 0.5 * Double.pi / 180.0
@@ -81,9 +82,9 @@ private struct RadialSliceCell: View {
         let shape = AnnularWedgeShape(
             startAngle: .degrees(startDeg),
             endAngle: .degrees(endDeg),
-            innerRadius: innerRadius + 8,
-            outerRadius: outerRadius - 8,
-            cornerRadius: 11
+            innerRadius: innerRadius + 6.5,
+            outerRadius: outerRadius - 6.5,
+            cornerRadius: 11.5
         )
 
         ZStack {
@@ -99,13 +100,13 @@ private struct RadialSliceCell: View {
                     .overlay(shape.stroke(Color.white.opacity(0.68), lineWidth: 0.9))
                     .shadow(color: accentBottom.opacity(0.32), radius: 6, y: 2)
             } else {
-                // Translucent pearl glass wedges (0.30 opacity) so live Liquid Glass refraction shines straight through!
+                // Crisp pearl-white wedges for sharp contrast against the thick refracted outer/inner glass rims.
                 shape
                     .fill(
                         LinearGradient(
                             colors: [
-                                Color.white.opacity(wheelStyle == .glass ? 0.40 : 0.92),
-                                Color.white.opacity(wheelStyle == .glass ? 0.22 : 0.86)
+                                Color.white.opacity(wheelStyle == .glass ? 0.82 : 0.94),
+                                Color.white.opacity(wheelStyle == .glass ? 0.72 : 0.88)
                             ],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
@@ -115,15 +116,16 @@ private struct RadialSliceCell: View {
                         shape.stroke(
                             LinearGradient(
                                 colors: [
-                                    .white.opacity(wheelStyle == .glass ? 0.82 : 0.25),
-                                    .black.opacity(wheelStyle == .glass ? 0.10 : 0.12)
+                                    .white.opacity(wheelStyle == .glass ? 0.88 : 0.25),
+                                    .black.opacity(wheelStyle == .glass ? 0.14 : 0.12)
                                 ],
                                 startPoint: .topLeading,
                                 endPoint: .bottomTrailing
                             ),
-                            lineWidth: 0.75
+                            lineWidth: 0.6
                         )
                     )
+                    .shadow(color: Color.black.opacity(wheelStyle == .glass ? 0.08 : 0.04), radius: 1.2, y: 0.6)
             }
 
             labelView
@@ -180,7 +182,34 @@ struct RadialWheelView: View {
                     .fill(Color(nsColor: .windowBackgroundColor).opacity(0.95))
                     .overlay(ringOutline.stroke(Color.primary.opacity(0.12), lineWidth: 0.75))
                     .frame(width: d, height: d)
+            } else if let ringImg = state.refractedRingImage {
+                // True thick-crystal hollow-ring optical refraction rendered from live backdrop.
+                Image(nsImage: ringImg)
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: ringImg.size.width, height: ringImg.size.height)
+                    .position(x: d * 0.5, y: d * 0.5)
+                    .shadow(color: Color.black.opacity(0.14), radius: 10, y: 4)
+
+                // Hairline crisp crystal rim accents reinforcing outer & inner bevels.
+                Circle()
+                    .strokeBorder(Color.white.opacity(0.75), lineWidth: 0.9)
+                    .frame(width: ringDiameter - 1.2, height: ringDiameter - 1.2)
+                    .position(x: d * 0.5, y: d * 0.5)
+                Circle()
+                    .strokeBorder(Color.black.opacity(0.24), lineWidth: 0.55)
+                    .frame(width: ringDiameter, height: ringDiameter)
+                    .position(x: d * 0.5, y: d * 0.5)
+                Circle()
+                    .strokeBorder(Color.white.opacity(0.68), lineWidth: 0.8)
+                    .frame(width: innerR * 2 + 1.2, height: innerR * 2 + 1.2)
+                    .position(x: d * 0.5, y: d * 0.5)
+                Circle()
+                    .strokeBorder(Color.black.opacity(0.24), lineWidth: 0.55)
+                    .frame(width: innerR * 2, height: innerR * 2)
+                    .position(x: d * 0.5, y: d * 0.5)
             } else if #available(macOS 26.0, *) {
+                // Graceful fallback when Screen Recording permission is unavailable.
                 NativeGlassView(
                     style: .clear,
                     cornerRadius: outerR,
@@ -191,17 +220,16 @@ struct RadialWheelView: View {
                 .frame(width: ringDiameter, height: ringDiameter)
                 .position(x: d * 0.5, y: d * 0.5)
 
-                // Crisp thick-cut optical glass rim edges
                 Circle()
                     .strokeBorder(Color.white.opacity(0.82), lineWidth: 1.0)
                     .frame(width: ringDiameter - 1, height: ringDiameter - 1)
                     .position(x: d * 0.5, y: d * 0.5)
                 Circle()
-                    .strokeBorder(Color.black.opacity(0.16), lineWidth: 0.65)
+                    .strokeBorder(Color.black.opacity(0.20), lineWidth: 0.65)
                     .frame(width: ringDiameter, height: ringDiameter)
                     .position(x: d * 0.5, y: d * 0.5)
                 Circle()
-                    .strokeBorder(Color.black.opacity(0.16), lineWidth: 0.65)
+                    .strokeBorder(Color.black.opacity(0.20), lineWidth: 0.65)
                     .frame(width: innerR * 2, height: innerR * 2)
                     .position(x: d * 0.5, y: d * 0.5)
             } else {
