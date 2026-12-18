@@ -80,9 +80,71 @@ enum ActionExecutor {
         case .qr:
             readQRCode(from: first)
         case .metadata:
-            showQuickMetadata(for: first)
+            MetadataPanelController.shared.show(for: first)
+        case .compress:
+            runBackgroundTool(urls: urls, label: "COMPRESS") { url in
+                [try ToolsEngine.compress(source: url)]
+            }
+        case .toGIF:
+            runBackgroundTool(urls: urls, label: "TO GIF") { url in
+                [try ToolsEngine.videoToGIF(source: url)]
+            }
+        case .snapshot:
+            runBackgroundTool(urls: urls, label: "SNAPSHOT") { url in
+                [try ToolsEngine.videoSnapshot(source: url)]
+            }
+        case .mergePDF:
+            Task.detached(priority: .userInitiated) {
+                do {
+                    let out = try ToolsEngine.mergePDFs(sources: urls)
+                    await MainActor.run {
+                        Feedback.success()
+                        if AppSettings.shared.revealInFinder {
+                            NSWorkspace.shared.activateFileViewerSelecting([out])
+                        }
+                    }
+                } catch {
+                    DebugLog.write("MERGE failed: \(error.localizedDescription)")
+                }
+            }
+        case .splitPDF:
+            runBackgroundTool(urls: urls, label: "SPLIT") { url in
+                try ToolsEngine.splitPDF(source: url)
+            }
         default:
-            DebugLog.write("Tool \(tool.label) queued for Phase 2")
+            DebugLog.write("Tool \(tool.label) queued for interactive editor (Batch 2)")
+        }
+    }
+
+    private static func runBackgroundTool(
+        urls: [URL],
+        label: String,
+        work: @Sendable @escaping (URL) throws -> [URL]
+    ) {
+        let revealInFinder = AppSettings.shared.revealInFinder
+        Task.detached(priority: .userInitiated) {
+            var produced: [URL] = []
+            var failures: [String] = []
+            for url in urls {
+                do {
+                    produced.append(contentsOf: try work(url))
+                } catch {
+                    failures.append("\(url.lastPathComponent): \(error.localizedDescription)")
+                    DebugLog.write("\(label) failed for \(url.lastPathComponent): \(error.localizedDescription)")
+                }
+            }
+            let finalProduced = produced
+            let finalFailures = failures
+            await MainActor.run {
+                if finalFailures.isEmpty && !finalProduced.isEmpty {
+                    Feedback.success()
+                    if revealInFinder {
+                        NSWorkspace.shared.activateFileViewerSelecting(finalProduced)
+                    }
+                } else if !finalFailures.isEmpty {
+                    DebugLog.write("\(label) completed with errors: \(finalFailures.joined(separator: "; "))")
+                }
+            }
         }
     }
 
@@ -104,20 +166,6 @@ enum ActionExecutor {
             }
         } catch {
             DebugLog.write("QR scan error: \(error.localizedDescription)")
-        }
-    }
-
-    private static func showQuickMetadata(for url: URL) {
-        if let src = CGImageSourceCreateWithURL(url as CFURL, nil),
-           let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [String: Any] {
-            let alert = NSAlert()
-            alert.messageText = url.lastPathComponent
-            let w = props[kCGImagePropertyPixelWidth as String] ?? "?"
-            let h = props[kCGImagePropertyPixelHeight as String] ?? "?"
-            alert.informativeText = "\(w)×\(h) px • \(props.count) metadata keys"
-            alert.addButton(withTitle: "OK")
-            NSApp.activate(ignoringOtherApps: true)
-            alert.runModal()
         }
     }
 

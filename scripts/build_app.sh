@@ -28,6 +28,8 @@ swiftc -O -swift-version 5 \
     -framework UniformTypeIdentifiers \
     -framework PDFKit \
     -framework Vision \
+    -framework AVFoundation \
+    -framework CoreMedia \
     -framework ServiceManagement \
     "${SWIFT_FILES[@]}" \
     -o "$BUILD_BIN"
