@@ -28,12 +28,28 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             w.isReleasedWhenClosed = false
             w.delegate = self
             w.contentView = view
+            w.initialFirstResponder = nil
             w.center()
             self.window = w
         }
 
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
+        window?.makeFirstResponder(nil)
+        if let root = window?.contentView {
+            Self.disableFocusRingsRecursively(in: root)
+            DispatchQueue.main.async {
+                self.window?.makeFirstResponder(nil)
+                Self.disableFocusRingsRecursively(in: root)
+            }
+        }
+    }
+
+    private static func disableFocusRingsRecursively(in view: NSView) {
+        view.focusRingType = .none
+        for sub in view.subviews {
+            disableFocusRingsRecursively(in: sub)
+        }
     }
 
     func windowWillClose(_ notification: Notification) {

@@ -39,6 +39,7 @@ private struct CitrusCheckboxToggleStyle: ToggleStyle {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .focusEffectDisabled()
     }
 }
 
@@ -81,6 +82,7 @@ struct SettingsView: View {
                             )
                     }
                     .buttonStyle(.plain)
+                    .focusEffectDisabled()
                 }
             }
             .padding(3)
@@ -101,6 +103,7 @@ struct SettingsView: View {
         .frame(width: 510, height: 590)
         .background(Color(nsColor: .windowBackgroundColor))
         .tint(accent)
+        .focusEffectDisabled()
     }
 
     // MARK: - General Tab (fits cleanly without cutoff)
@@ -131,6 +134,7 @@ struct SettingsView: View {
                                         )
                                 }
                                 .buttonStyle(.plain)
+                                .focusEffectDisabled()
                             }
                         }
                         .padding(2)
@@ -146,6 +150,7 @@ struct SettingsView: View {
                         Slider(value: $settings.wheelSize, in: 0.75...1.4, step: 0.05)
                             .controlSize(.small)
                             .tint(accent)
+                            .focusEffectDisabled()
                         Image(systemName: "circle")
                             .font(.system(size: 14))
                             .foregroundStyle(.secondary)
@@ -198,6 +203,7 @@ struct SettingsView: View {
                         .controlSize(.small)
                         .tint(accent)
                         .frame(width: 190)
+                        .focusEffectDisabled()
                     }
                     HStack {
                         Text("Terminal app")
@@ -210,6 +216,7 @@ struct SettingsView: View {
                             chooseTerminalApp()
                         }
                         .controlSize(.small)
+                        .focusEffectDisabled()
                     }
                 }
 
@@ -222,6 +229,7 @@ struct SettingsView: View {
                         NSApp.terminate(nil)
                     }
                     .controlSize(.small)
+                    .focusEffectDisabled()
                 }
                 .padding(.horizontal, 2)
                 .padding(.top, 2)
@@ -258,6 +266,7 @@ struct SettingsView: View {
                 .font(.system(size: 12.5))
         }
         .toggleStyle(CitrusCheckboxToggleStyle(accent: accent))
+        .focusEffectDisabled()
     }
 
     private func modifierRow(_ title: String, selection: Binding<ModifierChoice>) -> some View {
@@ -274,6 +283,7 @@ struct SettingsView: View {
             .controlSize(.small)
             .tint(accent)
             .frame(width: 145)
+            .focusEffectDisabled()
         }
     }
 
@@ -300,6 +310,7 @@ struct SettingsView: View {
                     TextField("Search", text: $ui.searchText)
                         .textFieldStyle(.plain)
                         .font(.system(size: 12))
+                        .focusEffectDisabled()
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 5)
@@ -339,6 +350,7 @@ struct SettingsView: View {
                                         )
                                     }
                                     .buttonStyle(.plain)
+                                    .focusEffectDisabled()
                                     .padding(.horizontal, 6)
                                 }
                             }
@@ -379,6 +391,7 @@ struct SettingsView: View {
                             Slider(value: $settings.jpegQuality, in: 0.4...1.0, step: 0.05)
                                 .controlSize(.small)
                                 .tint(accent)
+                                .focusEffectDisabled()
                             Text("\(Int(settings.jpegQuality * 100))%")
                                 .font(.system(size: 11.5, design: .monospaced))
                                 .foregroundStyle(.secondary)
@@ -392,6 +405,7 @@ struct SettingsView: View {
                                 settings.preserveMetadata = true
                             }
                             .controlSize(.small)
+                            .focusEffectDisabled()
                         }
                     }
                 } else if [.png, .tiff].contains(ui.selectedFormat) {
@@ -555,6 +569,7 @@ struct SettingsView: View {
                 NSApp.terminate(nil)
             }
             .controlSize(.small)
+            .focusEffectDisabled()
             .padding(.top, 6)
             Spacer()
         }
