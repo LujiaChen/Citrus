@@ -16,11 +16,37 @@ private final class SettingsUIState: ObservableObject {
     @Published var searchText: String = ""
 }
 
+private struct CitrusCheckboxToggleStyle: ToggleStyle {
+    let accent: Color
+
+    func makeBody(configuration: Configuration) -> some View {
+        Button {
+            configuration.isOn.toggle()
+        } label: {
+            HStack(spacing: 8) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                        .fill(configuration.isOn ? accent : Color.primary.opacity(0.11))
+                        .frame(width: 15, height: 15)
+                    if configuration.isOn {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(.white)
+                    }
+                }
+                configuration.label
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
 struct SettingsView: View {
     @ObservedObject var settings = AppSettings.shared
     @StateObject private var ui = SettingsUIState()
 
-    private let accent = Color(red: 1.0, green: 0.44, blue: 0.18)
+    private let accent = Color(red: 1.0, green: 0.36, blue: 0.0)
     private let cardFill = Color.primary.opacity(0.038)
     private let borderSubtle = Color.primary.opacity(0.07)
 
@@ -74,6 +100,7 @@ struct SettingsView: View {
         }
         .frame(width: 510, height: 590)
         .background(Color(nsColor: .windowBackgroundColor))
+        .tint(accent)
     }
 
     // MARK: - General Tab (fits cleanly without cutoff)
@@ -94,21 +121,20 @@ struct SettingsView: View {
                                     settings.wheelStyle = style
                                 } label: {
                                     Text(style.rawValue)
-                                        .font(.system(size: 12, weight: active ? .medium : .regular))
-                                        .foregroundStyle(active ? .primary : .secondary)
+                                        .font(.system(size: 12, weight: active ? .semibold : .regular))
+                                        .foregroundStyle(active ? Color.white : Color.primary.opacity(0.8))
                                         .padding(.horizontal, 12)
                                         .padding(.vertical, 3.5)
                                         .background(
-                                            active ? Color(nsColor: .controlBackgroundColor) : Color.clear,
+                                            active ? accent : Color.clear,
                                             in: RoundedRectangle(cornerRadius: 6, style: .continuous)
                                         )
-                                        .shadow(color: active ? .black.opacity(0.08) : .clear, radius: 1, y: 0.5)
                                 }
                                 .buttonStyle(.plain)
                             }
                         }
                         .padding(2)
-                        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                     }
 
                     HStack(spacing: 8) {
@@ -119,7 +145,7 @@ struct SettingsView: View {
                             .foregroundStyle(.secondary)
                         Slider(value: $settings.wheelSize, in: 0.75...1.4, step: 0.05)
                             .controlSize(.small)
-                            .tint(.secondary)
+                            .tint(accent)
                         Image(systemName: "circle")
                             .font(.system(size: 14))
                             .foregroundStyle(.secondary)
@@ -142,7 +168,7 @@ struct SettingsView: View {
                         Text("When turned on, the original moves to the Trash.")
                             .font(.system(size: 10.5))
                             .foregroundStyle(.secondary)
-                            .padding(.leading, 24)
+                            .padding(.leading, 23)
                     }
 
                     Divider().opacity(0.45).padding(.vertical, 2)
@@ -163,14 +189,38 @@ struct SettingsView: View {
                         Text("Float Behaviour")
                             .font(.system(size: 12.5))
                         Spacer()
-                        Picker("", selection: $settings.floatBehavior) {
+                        Menu {
                             ForEach(FloatBehavior.allCases) { b in
-                                Text(b.rawValue).tag(b)
+                                Button {
+                                    settings.floatBehavior = b
+                                } label: {
+                                    HStack {
+                                        Text(b.rawValue)
+                                        if settings.floatBehavior == b {
+                                            Image(systemName: "checkmark")
+                                        }
+                                    }
+                                }
                             }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Text(settings.floatBehavior.rawValue)
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(accent)
+                                    .lineLimit(1)
+                                Spacer(minLength: 4)
+                                Image(systemName: "chevron.up.chevron.down")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .foregroundStyle(accent)
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4.5)
+                            .frame(width: 190)
+                            .background(accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                         }
-                        .labelsHidden()
-                        .controlSize(.small)
-                        .frame(width: 190)
+                        .menuStyle(.borderlessButton)
+                        .menuIndicator(.hidden)
+                        .fixedSize()
                     }
                     HStack {
                         Text("Terminal app")
@@ -230,8 +280,7 @@ struct SettingsView: View {
             Text(title)
                 .font(.system(size: 12.5))
         }
-        .toggleStyle(.checkbox)
-        .controlSize(.small)
+        .toggleStyle(CitrusCheckboxToggleStyle(accent: accent))
     }
 
     private func modifierRow(_ title: String, selection: Binding<ModifierChoice>) -> some View {
@@ -239,14 +288,37 @@ struct SettingsView: View {
             Text(title)
                 .font(.system(size: 12.5))
             Spacer()
-            Picker("", selection: selection) {
+            Menu {
                 ForEach(ModifierChoice.allCases) { choice in
-                    Text(choice.symbol).tag(choice)
+                    Button {
+                        selection.wrappedValue = choice
+                    } label: {
+                        HStack {
+                            Text(choice.symbol)
+                            if selection.wrappedValue == choice {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                    }
                 }
+            } label: {
+                HStack(spacing: 6) {
+                    Text(selection.wrappedValue.symbol)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(accent)
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(accent)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4.5)
+                .frame(width: 145)
+                .background(accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
             }
-            .labelsHidden()
-            .controlSize(.small)
-            .frame(width: 145)
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
         }
     }
 
@@ -351,7 +423,7 @@ struct SettingsView: View {
                                 .font(.system(size: 12.5))
                             Slider(value: $settings.jpegQuality, in: 0.4...1.0, step: 0.05)
                                 .controlSize(.small)
-                                .tint(.secondary)
+                                .tint(accent)
                             Text("\(Int(settings.jpegQuality * 100))%")
                                 .font(.system(size: 11.5, design: .monospaced))
                                 .foregroundStyle(.secondary)
