@@ -388,7 +388,7 @@ struct SettingsView: View {
                     .padding(.bottom, 12)
                 }
             }
-            .frame(width: 158)
+            .frame(width: 112)
             .background(Color.primary.opacity(0.025))
 
             Divider().opacity(0.5)
