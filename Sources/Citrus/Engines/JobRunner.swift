@@ -14,25 +14,78 @@ final class JobRunner {
         let replaceOriginal = AppSettings.shared.replaceOriginal
         let revealInFinder = AppSettings.shared.revealInFinder
 
+        let maxConcurrency: Int
+        if target.category == .image {
+            maxConcurrency = min(3, total)
+        } else if target == .mp4 || target == .mov {
+            maxConcurrency = ConversionEngine.ffmpegCapabilities.hasH264VT ? min(2, total) : 1
+        } else {
+            maxConcurrency = 1
+        }
+
         Task.detached(priority: .userInitiated) {
             var produced: [URL] = []
             var failures: [String] = []
 
-            for url in urls {
-                do {
-                    let result = try ConversionEngine.convert(
-                        source: url,
-                        to: target,
-                        jpegQuality: jpegQuality,
-                        preserveMetadata: preserveMetadata
-                    )
-                    produced.append(contentsOf: result.outputURLs)
-                    if replaceOriginal && !result.outputURLs.isEmpty {
-                        try? FileManager.default.trashItem(at: url, resultingItemURL: nil)
+            await withTaskGroup(of: (output: [URL], failure: String?).self) { group in
+                var iterator = urls.makeIterator()
+                var active = 0
+
+                func submitNext() {
+                    guard let url = iterator.next() else { return }
+                    active += 1
+                    group.addTask {
+                        autoreleasepool {
+                            do {
+                                let result = try ConversionEngine.convert(
+                                    source: url,
+                                    to: target,
+                                    jpegQuality: jpegQuality,
+                                    preserveMetadata: preserveMetadata
+                                )
+                                if replaceOriginal && !result.outputURLs.isEmpty {
+                                    try? FileManager.default.trashItem(at: url, resultingItemURL: nil)
+                                }
+                                return (result.outputURLs, nil)
+                            } catch {
+                                DebugLog.write("Convert failed for \(url.lastPathComponent) -> \(target.label): \(error.localizedDescription)")
+                                return ([], "\(url.lastPathComponent): \(error.localizedDescription)")
+                            }
+                        }
                     }
-                } catch {
-                    failures.append("\(url.lastPathComponent): \(error.localizedDescription)")
-                    DebugLog.write("Convert failed for \(url.lastPathComponent) -> \(target.label): \(error.localizedDescription)")
+                }
+
+                while active < maxConcurrency {
+                    guard let url = iterator.next() else { break }
+                    active += 1
+                    group.addTask {
+                        autoreleasepool {
+                            do {
+                                let result = try ConversionEngine.convert(
+                                    source: url,
+                                    to: target,
+                                    jpegQuality: jpegQuality,
+                                    preserveMetadata: preserveMetadata
+                                )
+                                if replaceOriginal && !result.outputURLs.isEmpty {
+                                    try? FileManager.default.trashItem(at: url, resultingItemURL: nil)
+                                }
+                                return (result.outputURLs, nil)
+                            } catch {
+                                DebugLog.write("Convert failed for \(url.lastPathComponent) -> \(target.label): \(error.localizedDescription)")
+                                return ([], "\(url.lastPathComponent): \(error.localizedDescription)")
+                            }
+                        }
+                    }
+                }
+
+                while let item = await group.next() {
+                    active -= 1
+                    produced.append(contentsOf: item.output)
+                    if let failure = item.failure {
+                        failures.append(failure)
+                    }
+                    submitNext()
                 }
             }
 

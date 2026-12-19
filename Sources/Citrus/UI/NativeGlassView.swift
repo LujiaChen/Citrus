@@ -133,8 +133,23 @@ final class CrystalRingGlassView: NSGlassEffectView {
     }
 
     private var tuneGeneration: Int = 0
+    private var lastTunedBackdropID: ObjectIdentifier?
+    private var lastTunedRingWidth: CGFloat = -1
+    private var lastTunedSublayerCount: Int = -1
 
     func scheduleCrystalTune() {
+        let ringWidth = max(outerRadius - innerRadius, 40)
+        if let root = layer,
+           let backdrop = Self.findBackdropLayer(in: root) {
+            let backdropID = ObjectIdentifier(backdrop)
+            let subCount = root.sublayers?.count ?? 0
+            if lastTunedBackdropID == backdropID
+                && abs(lastTunedRingWidth - ringWidth) <= 0.1
+                && lastTunedSublayerCount == subCount {
+                return
+            }
+        }
+
         tuneGeneration += 1
         let gen = tuneGeneration
         tuneGlassPipeline()
@@ -153,10 +168,39 @@ final class CrystalRingGlassView: NSGlassEffectView {
 
     private func tuneGlassPipeline() {
         guard let root = layer else { return }
+        let ringWidth = max(outerRadius - innerRadius, 40)
+        let backdropID = Self.findBackdropLayer(in: root).map { ObjectIdentifier($0) }
+        let subCount = root.sublayers?.count ?? 0
+
+        if let backdropID,
+           lastTunedBackdropID == backdropID,
+           abs(lastTunedRingWidth - ringWidth) <= 0.1,
+           lastTunedSublayerCount == subCount {
+            return
+        }
+
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        Self.tuneLayerTree(root, ringWidth: max(outerRadius - innerRadius, 40))
+        Self.tuneLayerTree(root, ringWidth: ringWidth)
         CATransaction.commit()
+
+        if let backdropID {
+            lastTunedBackdropID = backdropID
+            lastTunedRingWidth = ringWidth
+            lastTunedSublayerCount = subCount
+        }
+    }
+
+    private static func findBackdropLayer(in layer: CALayer) -> CALayer? {
+        if String(describing: type(of: layer)) == "CABackdropLayer" {
+            return layer
+        }
+        for sub in layer.sublayers ?? [] {
+            if let found = findBackdropLayer(in: sub) {
+                return found
+            }
+        }
+        return nil
     }
 
     private static func setIfSupported(_ obj: AnyObject, key: String, value: Any) {

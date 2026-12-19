@@ -30,13 +30,26 @@ final class TrimEditorController {
         state.errorMessage = nil
 
         let asset = AVURLAsset(url: url)
-        Task { @MainActor in
+        Task.detached(priority: .userInitiated) {
+            var resolvedDuration: Double?
             if let cmDur = try? await asset.load(.duration) {
                 let dur = CMTimeGetSeconds(cmDur)
-                if dur.isFinite && dur > 0.1, self.state.sourceURL == url {
-                    self.state.duration = dur
-                    self.state.startTime = 0
-                    self.state.endTime = dur
+                if dur.isFinite && dur > 0.1 {
+                    resolvedDuration = dur
+                }
+            }
+            if resolvedDuration == nil {
+                if let probed = ToolsEngine.probeDurationSeconds(source: url), probed.isFinite, probed > 0.1 {
+                    resolvedDuration = probed
+                }
+            }
+            if let dur = resolvedDuration {
+                await MainActor.run {
+                    if self.state.sourceURL == url {
+                        self.state.duration = dur
+                        self.state.startTime = 0
+                        self.state.endTime = dur
+                    }
                 }
             }
         }
@@ -87,7 +100,7 @@ final class TrimEditorController {
             do {
                 try ConversionEngine.runProcess(
                     executable: ffmpeg,
-                    arguments: ["-y", "-ss", startStr, "-i", url.path, "-t", durStr, "-c", "copy", dest.path]
+                    arguments: ["-nostdin", "-loglevel", "error", "-y", "-ss", startStr, "-i", url.path, "-t", durStr, "-c", "copy", dest.path]
                 )
                 await MainActor.run {
                     self.state.isProcessing = false

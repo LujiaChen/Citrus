@@ -18,7 +18,7 @@ private final class SettingsUIState: ObservableObject {
 
 struct SettingsView: View {
     @ObservedObject var settings = AppSettings.shared
-    @ObservedObject private var ui = SettingsUIState()
+    @StateObject private var ui = SettingsUIState()
 
     private let accent = Color(red: 1.0, green: 0.44, blue: 0.18)
     private let cardFill = Color.primary.opacity(0.038)

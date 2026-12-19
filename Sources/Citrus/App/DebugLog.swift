@@ -13,11 +13,11 @@ enum DebugLog {
     }()
 
     static func write(_ message: String) {
-        let timestamp = formatter.string(from: Date())
-        let line = "[\(timestamp)] \(message)\n"
-        guard let data = line.data(using: .utf8) else { return }
-
         queue.async {
+            let timestamp = formatter.string(from: Date())
+            let line = "[\(timestamp)] \(message)\n"
+            guard let data = line.data(using: .utf8) else { return }
+
             let fm = FileManager.default
             if let attrs = try? fm.attributesOfItem(atPath: logURL.path),
                let size = attrs[.size] as? UInt64,

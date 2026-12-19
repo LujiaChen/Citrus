@@ -11,14 +11,22 @@ enum Feedback {
     private static let openSoundData: Data = makeMechanicalClickWAV(durationMs: 6.0, cutoffFreq: 680, bodyFreq: 220, volume: 0.14)
     private static let successSoundData: Data = makeSoftSuccessWAV()
 
-    private static var activeSounds: [NSSound] = []
+    private static var soundPools: [String: [NSSound]] = [:]
 
     @MainActor
-    private static func playWAV(_ data: Data) {
-        activeSounds.removeAll { !$0.isPlaying }
-        if let sound = NSSound(data: data) {
-            sound.play()
-            activeSounds.append(sound)
+    private static func playWAV(_ data: Data, key: String) {
+        var pool = soundPools[key] ?? []
+        if let idle = pool.first(where: { !$0.isPlaying }) {
+            idle.play()
+            return
+        }
+        if pool.count < 3, let created = NSSound(data: data) {
+            created.play()
+            pool.append(created)
+            soundPools[key] = pool
+        } else if let oldest = pool.first {
+            oldest.stop()
+            oldest.play()
         }
     }
 
@@ -29,7 +37,7 @@ enum Feedback {
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
         }
         if settings.soundFeedback {
-            playWAV(tickSoundData)
+            playWAV(tickSoundData, key: "tick")
         }
     }
 
@@ -40,7 +48,7 @@ enum Feedback {
             NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
         }
         if settings.soundFeedback {
-            playWAV(openSoundData)
+            playWAV(openSoundData, key: "open")
         }
     }
 
@@ -48,7 +56,7 @@ enum Feedback {
     static func success() {
         let settings = AppSettings.shared
         if settings.soundFeedback {
-            playWAV(successSoundData)
+            playWAV(successSoundData, key: "success")
         }
     }
 

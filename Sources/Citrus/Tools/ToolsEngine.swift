@@ -51,23 +51,6 @@ enum ToolsEngine {
     }
 
     private static func compressImage(source: URL, format: FileFormat) throws -> URL {
-        guard let src = CGImageSourceCreateWithURL(source as CFURL, nil),
-              let cgImage = CGImageSourceCreateImageAtIndex(src, 0, nil) else {
-            throw ConversionError.ioFailed("Could not read image: \(source.lastPathComponent)")
-        }
-
-        let maxDim: CGFloat = 2400
-        let w = CGFloat(cgImage.width)
-        let h = CGFloat(cgImage.height)
-        let needsResize = max(w, h) > maxDim
-        let finalImage: CGImage
-        if needsResize {
-            let scale = maxDim / max(w, h)
-            finalImage = scaleCGImage(cgImage, to: CGSize(width: (w * scale).rounded(), height: (h * scale).rounded())) ?? cgImage
-        } else {
-            finalImage = cgImage
-        }
-
         let originalSize = fileSizeBytes(of: source)
         let targetFormat = format
         let utType = utType(for: targetFormat) ?? .jpeg
@@ -80,6 +63,39 @@ enum ToolsEngine {
             let args = ["-nostdin", "-loglevel", "error", "-y", "-i", source.path, "-q:v", "62", dest.path]
             try ConversionEngine.runProcess(executable: ffmpeg, arguments: args)
             return dest
+        }
+
+        guard let src = CGImageSourceCreateWithURL(source as CFURL, nil) else {
+            throw ConversionError.ioFailed("Could not read image: \(source.lastPathComponent)")
+        }
+
+        let maxDim: CGFloat = 2400
+        let propsDict = (CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [String: Any]) ?? [:]
+        let rawW = (propsDict[kCGImagePropertyPixelWidth as String] as? NSNumber)?.doubleValue ?? 0
+        let rawH = (propsDict[kCGImagePropertyPixelHeight as String] as? NSNumber)?.doubleValue ?? 0
+
+        let finalImage: CGImage
+        if max(rawW, rawH) > Double(maxDim) {
+            let thumbOpts: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: Int(maxDim)
+            ]
+            if let downsampled = CGImageSourceCreateThumbnailAtIndex(src, 0, thumbOpts as CFDictionary) {
+                finalImage = downsampled
+            } else if let full = CGImageSourceCreateImageAtIndex(src, 0, nil) {
+                let w = CGFloat(full.width)
+                let h = CGFloat(full.height)
+                let scale = maxDim / max(w, h)
+                finalImage = scaleCGImage(full, to: CGSize(width: (w * scale).rounded(), height: (h * scale).rounded())) ?? full
+            } else {
+                throw ConversionError.ioFailed("Could not decode image: \(source.lastPathComponent)")
+            }
+        } else {
+            guard let decoded = CGImageSourceCreateImageAtIndex(src, 0, nil) else {
+                throw ConversionError.ioFailed("Could not read image: \(source.lastPathComponent)")
+            }
+            finalImage = decoded
         }
 
         let props: [CFString: Any]
@@ -99,8 +115,10 @@ enum ToolsEngine {
 
         // If lossless PNG compression didn't reduce size (common for photos), re-encode as smaller resized PNG or keep if smaller.
         if targetFormat == .png && fileSizeBytes(of: dest) >= originalSize {
+            let w = CGFloat(finalImage.width)
+            let h = CGFloat(finalImage.height)
             let scale: CGFloat = max(w, h) > 1600 ? (1600 / max(w, h)) : 0.80
-            if let smaller = scaleCGImage(cgImage, to: CGSize(width: max(1, (w * scale).rounded()), height: max(1, (h * scale).rounded()))),
+            if let smaller = scaleCGImage(finalImage, to: CGSize(width: max(1, (w * scale).rounded()), height: max(1, (h * scale).rounded()))),
                let retryDest = CGImageDestinationCreateWithURL(dest as CFURL, UTType.png.identifier as CFString, 1, nil) {
                 CGImageDestinationAddImage(retryDest, smaller, nil)
                 CGImageDestinationFinalize(retryDest)
@@ -214,6 +232,16 @@ enum ToolsEngine {
                     durationSeconds: duration,
                     onProgress: { fileProgress.update(fraction: $0) }
                 )
+                let origBytes = fileSizeBytes(of: source)
+                let outBytes = fileSizeBytes(of: dest)
+                if origBytes > 0 && outBytes >= origBytes {
+                    DebugLog.write("compressVideo output (\(outBytes)B) >= input (\(origBytes)B); keeping original copy")
+                    let fm = FileManager.default
+                    let copyDest = uniqueOutputURL(for: source, suffix: "_compressed", newExtension: source.pathExtension.isEmpty ? "mp4" : source.pathExtension)
+                    try? fm.removeItem(at: dest)
+                    try fm.copyItem(at: source, to: copyDest)
+                    return copyDest
+                }
                 return dest
             } catch {
                 DebugLog.write("hevc_videotoolbox compress failed, falling back to libx264: \(error.localizedDescription)")
@@ -677,7 +705,15 @@ enum ToolsEngine {
     private static func scaleCGImage(_ image: CGImage, to size: CGSize) -> CGImage? {
         let w = Int(size.width)
         let h = Int(size.height)
-        guard w > 0, h > 0, let cs = image.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        guard w > 0, h > 0 else { return nil }
+        let cs: CGColorSpace
+        if let srcCS = image.colorSpace, srcCS.model == .rgb {
+            cs = srcCS
+        } else if let srgb = CGColorSpace(name: CGColorSpace.sRGB) {
+            cs = srgb
+        } else {
+            return nil
+        }
         guard let ctx = CGContext(
             data: nil,
             width: w,
