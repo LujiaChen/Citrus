@@ -150,7 +150,7 @@ enum ToolsEngine {
                 let pixelW = max(1, Int((pageBox.width * renderScale).rounded()))
                 let pixelH = max(1, Int((pageBox.height * renderScale).rounded()))
 
-                pdfCtx.beginPDFPage([kCGPDFContextMediaBox as String: pageBox] as CFDictionary)
+                pdfCtx.beginPDFPage(ConversionEngine.pdfMediaBoxDictionary(pageBox))
                 if let pageCtx = CGContext(
                     data: nil,
                     width: pixelW,

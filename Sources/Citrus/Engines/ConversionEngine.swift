@@ -30,64 +30,78 @@ enum ConversionEngine {
         source: URL,
         to target: FileFormat,
         jpegQuality: Double = 0.85,
-        preserveMetadata: Bool = true
+        preserveMetadata: Bool = true,
+        reservedDestination: URL? = nil
     ) throws -> ConversionResult {
         guard FileManager.default.fileExists(atPath: source.path) else {
+            if let reservedDestination { try? FileManager.default.removeItem(at: reservedDestination) }
             throw ConversionError.ioFailed("File not found (it may have been moved, renamed, or deleted): \(source.lastPathComponent)")
         }
         guard let sourceFormat = FileFormat.detect(from: source) else {
+            if let reservedDestination { try? FileManager.default.removeItem(at: reservedDestination) }
             throw ConversionError.unsupported(source.pathExtension)
         }
 
-        // PDF -> Images / TXT
-        if sourceFormat == .pdf {
-            return try convertPDF(source: source, to: target, jpegQuality: jpegQuality)
-        }
+        do {
+            // PDF -> Images / TXT
+            if sourceFormat == .pdf {
+                return try convertPDF(source: source, to: target, jpegQuality: jpegQuality, reservedDestination: reservedDestination)
+            }
 
-        // Images -> PDF
-        if sourceFormat.category == .image && target == .pdf {
-            let out = try convertImageToPDF(source: source)
-            return ConversionResult(sourceURL: source, outputURLs: [out])
-        }
+            // Images -> PDF
+            if sourceFormat.category == .image && target == .pdf {
+                let out = try convertImageToPDF(source: source, reservedDestination: reservedDestination)
+                return ConversionResult(sourceURL: source, outputURLs: [out])
+            }
 
-        // Images -> Images
-        if sourceFormat.category == .image && target.category == .image {
-            let out = try convertImage(
-                source: source,
-                sourceFormat: sourceFormat,
-                to: target,
-                jpegQuality: jpegQuality,
-                preserveMetadata: preserveMetadata
-            )
-            return ConversionResult(sourceURL: source, outputURLs: [out])
-        }
+            // Images -> Images
+            if sourceFormat.category == .image && target.category == .image {
+                let out = try convertImage(
+                    source: source,
+                    sourceFormat: sourceFormat,
+                    to: target,
+                    jpegQuality: jpegQuality,
+                    preserveMetadata: preserveMetadata,
+                    reservedDestination: reservedDestination
+                )
+                return ConversionResult(sourceURL: source, outputURLs: [out])
+            }
 
-        // Video / Audio -> ffmpeg
-        if sourceFormat.category == .video || sourceFormat.category == .audio {
-            let out = try convertMediaWithFFmpeg(source: source, to: target)
-            return ConversionResult(sourceURL: source, outputURLs: [out])
-        }
+            // Video / Audio -> ffmpeg
+            if sourceFormat.category == .video || sourceFormat.category == .audio {
+                let out = try convertMediaWithFFmpeg(source: source, to: target, reservedDestination: reservedDestination)
+                return ConversionResult(sourceURL: source, outputURLs: [out])
+            }
 
-        // Subtitles SRT <-> VTT <-> TXT
-        if sourceFormat.category == .subtitle {
-            let out = try convertSubtitle(source: source, sourceFormat: sourceFormat, to: target)
-            return ConversionResult(sourceURL: source, outputURLs: [out])
-        }
+            // Subtitles SRT <-> VTT <-> TXT
+            if sourceFormat.category == .subtitle {
+                let out = try convertSubtitle(source: source, sourceFormat: sourceFormat, to: target, reservedDestination: reservedDestination)
+                return ConversionResult(sourceURL: source, outputURLs: [out])
+            }
 
-        // Plain TXT <-> MD
-        if (sourceFormat == .txt && target == .md) || (sourceFormat == .md && target == .txt) {
-            let dest = uniqueOutputURL(for: source, newExtension: target.fileExtension)
-            try FileManager.default.copyItem(at: source, to: dest)
-            return ConversionResult(sourceURL: source, outputURLs: [dest])
-        }
+            // Plain TXT <-> MD
+            if (sourceFormat == .txt && target == .md) || (sourceFormat == .md && target == .txt) {
+                let dest = try reservedDestination ?? reserveUniqueOutputURL(for: source, newExtension: target.fileExtension)
+                if FileManager.default.fileExists(atPath: dest.path) {
+                    try FileManager.default.removeItem(at: dest)
+                }
+                try FileManager.default.copyItem(at: source, to: dest)
+                return ConversionResult(sourceURL: source, outputURLs: [dest])
+            }
 
-        // Archive RAR -> ZIP
-        if sourceFormat == .rar && target == .zip {
-            let out = try convertRARToZIP(source: source)
-            return ConversionResult(sourceURL: source, outputURLs: [out])
-        }
+            // Archive RAR -> ZIP
+            if sourceFormat == .rar && target == .zip {
+                let out = try convertRARToZIP(source: source, reservedDestination: reservedDestination)
+                return ConversionResult(sourceURL: source, outputURLs: [out])
+            }
 
-        throw ConversionError.unsupported("\(sourceFormat.label) → \(target.label)")
+            throw ConversionError.unsupported("\(sourceFormat.label) → \(target.label)")
+        } catch {
+            if let reservedDestination {
+                try? FileManager.default.removeItem(at: reservedDestination)
+            }
+            throw error
+        }
     }
 
     // MARK: - Helpers
@@ -105,17 +119,48 @@ enum ConversionEngine {
         return candidate
     }
 
-    static func uniqueOutputFolder(for source: URL, suffix: String) -> URL {
+    static func pdfMediaBoxDictionary(_ rect: CGRect) -> CFDictionary {
+        var box = rect
+        let data = Data(bytes: &box, count: MemoryLayout<CGRect>.size) as CFData
+        return [kCGPDFContextMediaBox: data] as CFDictionary
+    }
+
+    static func reserveUniqueOutputURL(for source: URL, newExtension: String, suffix: String = "") throws -> URL {
+        let dir = source.deletingLastPathComponent()
+        let base = source.deletingPathExtension().lastPathComponent + suffix
+        var counter = 1
+        while counter < 10_000 {
+            let name = counter == 1 ? base : "\(base) (\(counter))"
+            let candidate = dir.appendingPathComponent(name).appendingPathExtension(newExtension)
+            let fd = open(candidate.path, O_CREAT | O_EXCL | O_WRONLY, 0o644)
+            if fd >= 0 {
+                close(fd)
+                return candidate
+            }
+            if errno != EEXIST {
+                throw ConversionError.ioFailed("Cannot create output file \(candidate.lastPathComponent): \(String(cString: strerror(errno)))")
+            }
+            counter += 1
+        }
+        throw ConversionError.ioFailed("Could not allocate a unique output name for \(source.lastPathComponent)")
+    }
+
+    private static func createUniqueOutputFolder(for source: URL, suffix: String) throws -> URL {
         let dir = source.deletingLastPathComponent()
         let base = source.deletingPathExtension().lastPathComponent + suffix
         let fm = FileManager.default
-        var candidate = dir.appendingPathComponent(base, isDirectory: true)
-        var counter = 2
-        while fm.fileExists(atPath: candidate.path) {
-            candidate = dir.appendingPathComponent("\(base) (\(counter))", isDirectory: true)
-            counter += 1
+        var counter = 1
+        while counter < 10_000 {
+            let name = counter == 1 ? base : "\(base) (\(counter))"
+            let candidate = dir.appendingPathComponent(name, isDirectory: true)
+            do {
+                try fm.createDirectory(at: candidate, withIntermediateDirectories: false)
+                return candidate
+            } catch let error as NSError where error.domain == NSCocoaErrorDomain && error.code == NSFileWriteFileExistsError {
+                counter += 1
+            }
         }
-        return candidate
+        throw ConversionError.ioFailed("Could not allocate a unique output folder for \(source.lastPathComponent)")
     }
 
     static func uniqueDestination(dir: URL, fileName: String) -> URL {
@@ -132,7 +177,7 @@ enum ConversionEngine {
         return candidate
     }
 
-    private static func convertRARToZIP(source: URL) throws -> URL {
+    private static func convertRARToZIP(source: URL, reservedDestination: URL? = nil) throws -> URL {
         guard let unar = ToolLocator.unar else {
             throw ConversionError.missingTool("unar (brew install unar)")
         }
@@ -141,15 +186,27 @@ enum ConversionEngine {
         try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: tempDir) }
 
-        try runProcess(executable: unar, arguments: ["-q", "-o", tempDir.path, source.path])
+        try runProcess(executable: unar, arguments: ["-q", "-D", "-nr", "-o", tempDir.path, "--", source.path])
 
-        let dest = uniqueOutputURL(for: source, newExtension: "zip")
         let items = try fm.contentsOfDirectory(atPath: tempDir.path)
         guard !items.isEmpty else {
             throw ConversionError.ioFailed("Archive is empty: \(source.lastPathComponent)")
         }
 
-        try runProcess(executable: "/usr/bin/zip", arguments: ["-r", "-q", dest.path] + items, currentDirectory: tempDir)
+        let dest = try reservedDestination ?? reserveUniqueOutputURL(for: source, newExtension: "zip")
+        if fm.fileExists(atPath: dest.path) {
+            try fm.removeItem(at: dest)
+        }
+        do {
+            try runProcess(
+                executable: "/usr/bin/zip",
+                arguments: ["-r", "-q", "-y", "-D", "-nw", dest.path, "--"] + items,
+                currentDirectory: tempDir
+            )
+        } catch {
+            try? fm.removeItem(at: dest)
+            throw error
+        }
         return dest
     }
 
@@ -168,9 +225,10 @@ enum ConversionEngine {
         sourceFormat: FileFormat,
         to target: FileFormat,
         jpegQuality: Double,
-        preserveMetadata: Bool
+        preserveMetadata: Bool,
+        reservedDestination: URL? = nil
     ) throws -> URL {
-        let dest = uniqueOutputURL(for: source, newExtension: target.fileExtension)
+        let dest = try reservedDestination ?? reserveUniqueOutputURL(for: source, newExtension: target.fileExtension)
 
         let targetUTType: UTType?
         switch target {
@@ -230,15 +288,16 @@ enum ConversionEngine {
         return dest
     }
 
-    private static func convertImageToPDF(source: URL) throws -> URL {
+    private static func convertImageToPDF(source: URL, reservedDestination: URL? = nil) throws -> URL {
         guard let image = NSImage(contentsOf: source),
               let page = PDFPage(image: image) else {
             throw ConversionError.ioFailed("Cannot build PDF from \(source.lastPathComponent)")
         }
         let doc = PDFDocument()
         doc.insert(page, at: 0)
-        let dest = uniqueOutputURL(for: source, newExtension: "pdf")
+        let dest = try reservedDestination ?? reserveUniqueOutputURL(for: source, newExtension: "pdf")
         guard doc.write(to: dest) else {
+            try? FileManager.default.removeItem(at: dest)
             throw ConversionError.ioFailed("Failed to write PDF \(dest.lastPathComponent)")
         }
         return dest
@@ -246,13 +305,16 @@ enum ConversionEngine {
 
     // MARK: - PDF
 
-    private static func convertPDF(source: URL, to target: FileFormat, jpegQuality: Double) throws -> ConversionResult {
+    private static func convertPDF(source: URL, to target: FileFormat, jpegQuality: Double, reservedDestination: URL? = nil) throws -> ConversionResult {
         guard let doc = PDFDocument(url: source) else {
             throw ConversionError.ioFailed("Cannot open PDF \(source.lastPathComponent)")
         }
+        guard !doc.isLocked else {
+            throw ConversionError.ioFailed("PDF is password-protected: \(source.lastPathComponent)")
+        }
 
         if target == .txt {
-            let dest = uniqueOutputURL(for: source, newExtension: "txt")
+            let dest = try reservedDestination ?? reserveUniqueOutputURL(for: source, newExtension: "txt")
             let text = doc.string ?? ""
             try text.write(to: dest, atomically: true, encoding: .utf8)
             return ConversionResult(sourceURL: source, outputURLs: [dest])
@@ -263,14 +325,23 @@ enum ConversionEngine {
         }
 
         let pageCount = doc.pageCount
+        guard pageCount > 0 else {
+            throw ConversionError.ioFailed("PDF has no pages: \(source.lastPathComponent)")
+        }
         var outputs: [URL] = []
+        var failedPages: [Int] = []
 
-        let outputDir: URL
+        let outputDir: URL?
         if pageCount > 1 {
-            outputDir = uniqueOutputFolder(for: source, suffix: " pages")
-            try FileManager.default.createDirectory(at: outputDir, withIntermediateDirectories: true)
+            outputDir = try createUniqueOutputFolder(for: source, suffix: " pages")
         } else {
-            outputDir = source.deletingLastPathComponent()
+            outputDir = nil
+        }
+        let singleDest: URL?
+        if pageCount == 1 {
+            singleDest = try reservedDestination ?? reserveUniqueOutputURL(for: source, newExtension: target.fileExtension)
+        } else {
+            singleDest = nil
         }
 
         let utType: UTType = target == .jpg ? .jpeg : .png
@@ -282,7 +353,10 @@ enum ConversionEngine {
 
         for i in 0..<pageCount {
             autoreleasepool {
-                guard let page = doc.page(at: i) else { return }
+                guard let page = doc.page(at: i) else {
+                    failedPages.append(i + 1)
+                    return
+                }
                 let bounds = page.bounds(for: .mediaBox)
                 let pixelW = max(1, Int((bounds.width * scale).rounded()))
                 let pixelH = max(1, Int((bounds.height * scale).rounded()))
@@ -294,7 +368,10 @@ enum ConversionEngine {
                     bytesPerRow: 0,
                     space: colorSpace,
                     bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-                ) else { return }
+                ) else {
+                    failedPages.append(i + 1)
+                    return
+                }
 
                 ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
                 ctx.fill(CGRect(x: 0, y: 0, width: pixelW, height: pixelH))
@@ -302,24 +379,41 @@ enum ConversionEngine {
                 ctx.translateBy(x: -bounds.origin.x, y: -bounds.origin.y)
                 page.draw(with: .mediaBox, to: ctx)
 
-                guard let cgImage = ctx.makeImage() else { return }
+                guard let cgImage = ctx.makeImage() else {
+                    failedPages.append(i + 1)
+                    return
+                }
 
                 let dest: URL
-                if pageCount > 1 {
+                if let outputDir {
                     let name = String(format: "page_%03d.%@", i + 1, target.fileExtension)
                     dest = outputDir.appendingPathComponent(name)
                 } else {
-                    dest = uniqueOutputURL(for: source, newExtension: target.fileExtension)
+                    dest = singleDest!
                 }
 
                 guard let destination = CGImageDestinationCreateWithURL(dest as CFURL, utType.identifier as CFString, 1, nil) else {
+                    failedPages.append(i + 1)
                     return
                 }
                 CGImageDestinationAddImage(destination, cgImage, props)
                 if CGImageDestinationFinalize(destination) {
                     outputs.append(dest)
+                } else {
+                    try? FileManager.default.removeItem(at: dest)
+                    failedPages.append(i + 1)
                 }
             }
+        }
+
+        if outputs.count != pageCount {
+            if let outputDir {
+                try? FileManager.default.removeItem(at: outputDir)
+            } else if let singleDest {
+                try? FileManager.default.removeItem(at: singleDest)
+            }
+            let pagesList = failedPages.map(String.init).joined(separator: ", ")
+            throw ConversionError.ioFailed("Failed to render page(s) \(pagesList) of \(source.lastPathComponent)")
         }
 
         return ConversionResult(sourceURL: source, outputURLs: outputs)
@@ -405,16 +499,19 @@ enum ConversionEngine {
         return (true, needsHVC1)
     }
 
-    private static func convertMediaWithFFmpeg(source: URL, to target: FileFormat) throws -> URL {
+    private static func convertMediaWithFFmpeg(source: URL, to target: FileFormat, reservedDestination: URL? = nil) throws -> URL {
         // Unify GIF export through ToolsEngine's adaptive palette pipeline.
         if target == .gif {
+            if let reservedDestination {
+                try? FileManager.default.removeItem(at: reservedDestination)
+            }
             return try ToolsEngine.videoToGIF(source: source)
         }
 
         guard let ffmpeg = ToolLocator.ffmpeg else {
             throw ConversionError.missingTool("ffmpeg (expected at /opt/homebrew/bin/ffmpeg)")
         }
-        let dest = uniqueOutputURL(for: source, newExtension: target.fileExtension)
+        let dest = try reservedDestination ?? reserveUniqueOutputURL(for: source, newExtension: target.fileExtension)
         let caps = ffmpegCapabilities
         let aacCodec = caps.hasAACAT ? "aac_at" : "aac"
 
@@ -513,9 +610,9 @@ enum ConversionEngine {
 
     // MARK: - Subtitles
 
-    private static func convertSubtitle(source: URL, sourceFormat: FileFormat, to target: FileFormat) throws -> URL {
+    private static func convertSubtitle(source: URL, sourceFormat: FileFormat, to target: FileFormat, reservedDestination: URL? = nil) throws -> URL {
         let content = try String(contentsOf: source, encoding: .utf8)
-        let dest = uniqueOutputURL(for: source, newExtension: target.fileExtension)
+        let dest = try reservedDestination ?? reserveUniqueOutputURL(for: source, newExtension: target.fileExtension)
 
         let converted: String
         switch (sourceFormat, target) {

@@ -18,7 +18,7 @@ done < <(find "$PROJECT_DIR/Sources/Citrus" -name '*.swift' | sort)
 
 echo "Compiling ${#SWIFT_FILES[@]} Swift files with swiftc (macOS 26 Liquid Glass SDK)..."
 swiftc -O -swift-version 5 \
-    -target arm64-apple-macosx26.0 \
+    -target arm64-apple-macosx14.0 \
     -sdk "$(xcrun --show-sdk-path)" \
     -module-name Citrus \
     -framework AppKit \

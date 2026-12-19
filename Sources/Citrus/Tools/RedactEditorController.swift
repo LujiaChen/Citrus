@@ -41,9 +41,19 @@ final class RedactEditorController: NSObject, NSWindowDelegate {
 
     func show(for url: URL) {
         let loadedCG: CGImage?
-        if url.pathExtension.lowercased() == "pdf",
-           let doc = PDFDocument(url: url),
-           let page = doc.page(at: 0) {
+        if url.pathExtension.lowercased() == "pdf" {
+            guard let doc = PDFDocument(url: url), !doc.isLocked, doc.pageCount > 0 else {
+                NativeNotifier.notifyError(title: "Redact unavailable", message: "Could not open PDF or it is password-protected.")
+                return
+            }
+            if doc.pageCount > 1 {
+                NativeNotifier.notifyError(
+                    title: "Multipage PDF not supported",
+                    message: "Redact currently exports a single PNG and cannot safely edit a \(doc.pageCount)-page PDF. Split the PDF first."
+                )
+                return
+            }
+            guard let page = doc.page(at: 0) else { return }
             let bounds = page.bounds(for: .mediaBox)
             let thumb = page.thumbnail(of: NSSize(width: bounds.width * 2.0, height: bounds.height * 2.0), for: .mediaBox)
             var rect = CGRect(origin: .zero, size: thumb.size)
@@ -192,6 +202,11 @@ final class RedactEditorController: NSObject, NSWindowDelegate {
                 let finalRegion = filtered.cropped(to: pxRect)
                 if let patch = Self.ciContext.createCGImage(finalRegion, from: pxRect) {
                     ctx.draw(patch, in: pxRect)
+                } else {
+                    // Fail closed: never leave unredacted source pixels visible if filter rendering fails.
+                    DebugLog.write("Redact: filter render failed for \(pxRect); falling back to solid blackout")
+                    ctx.setFillColor(CGColor(red: 0.04, green: 0.04, blue: 0.05, alpha: 1.0))
+                    ctx.fill(pxRect)
                 }
             }
         }
@@ -430,9 +445,10 @@ private final class RedactCanvasView: NSView {
     override func mouseUp(with event: NSEvent) {
         let draw = imageDrawRect()
         let pt = convert(event.locationInWindow, from: nil)
+        let dragDistance = dragStart.map { hypot(pt.x - $0.x, pt.y - $0.y) } ?? 0
         if let active = currentDragRect, active.width > 0.01, active.height > 0.01 {
             onAddBox?(active)
-        } else if draw.contains(pt) {
+        } else if dragDistance < 4.0, draw.contains(pt) {
             let normPt = CGPoint(x: (pt.x - draw.minX) / draw.width, y: (pt.y - draw.minY) / draw.height)
             if let hit = detectedTextBoxes.first(where: { $0.contains(normPt) }) {
                 onToggleOCRBox?(hit)

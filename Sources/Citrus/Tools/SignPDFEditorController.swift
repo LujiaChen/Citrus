@@ -109,7 +109,7 @@ final class SignPDFEditorController: NSObject, NSWindowDelegate {
                 autoreleasepool {
                     guard let page = doc.page(at: i) else { return }
                     let box = page.bounds(for: .mediaBox)
-                    pdfCtx.beginPDFPage([kCGPDFContextMediaBox as String: box] as CFDictionary)
+                    pdfCtx.beginPDFPage(ConversionEngine.pdfMediaBoxDictionary(box))
                     page.draw(with: .mediaBox, to: pdfCtx)
 
                     if i == clampedIdx {

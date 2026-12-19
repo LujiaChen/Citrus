@@ -27,12 +27,38 @@ final class JobRunner {
             var produced: [URL] = []
             var failures: [String] = []
 
+            let reservedPairs: [(source: URL, reserved: URL?)] = urls.map { url in
+                let sourceFormat = FileFormat.detect(from: url)
+                let skipPreReserve = (sourceFormat == .pdf && (target == .jpg || target == .png)) || target == .gif
+                if skipPreReserve {
+                    return (url, nil)
+                }
+                let reserved = try? ConversionEngine.reserveUniqueOutputURL(for: url, newExtension: target.fileExtension)
+                return (url, reserved)
+            }
+
+            func outputsAreValid(_ outputURLs: [URL]) -> Bool {
+                guard !outputURLs.isEmpty else { return false }
+                let fm = FileManager.default
+                for out in outputURLs {
+                    guard fm.fileExists(atPath: out.path),
+                          let attrs = try? fm.attributesOfItem(atPath: out.path),
+                          let size = attrs[.size] as? UInt64,
+                          size > 0 else {
+                        return false
+                    }
+                }
+                return true
+            }
+
             await withTaskGroup(of: (output: [URL], failure: String?).self) { group in
-                var iterator = urls.makeIterator()
+                var iterator = reservedPairs.makeIterator()
                 var active = 0
 
                 func submitNext() {
-                    guard let url = iterator.next() else { return }
+                    guard let pair = iterator.next() else { return }
+                    let url = pair.source
+                    let reserved = pair.reserved
                     active += 1
                     group.addTask {
                         autoreleasepool {
@@ -41,9 +67,10 @@ final class JobRunner {
                                     source: url,
                                     to: target,
                                     jpegQuality: jpegQuality,
-                                    preserveMetadata: preserveMetadata
+                                    preserveMetadata: preserveMetadata,
+                                    reservedDestination: reserved
                                 )
-                                if replaceOriginal && !result.outputURLs.isEmpty {
+                                if replaceOriginal && outputsAreValid(result.outputURLs) {
                                     try? FileManager.default.trashItem(at: url, resultingItemURL: nil)
                                 }
                                 return (result.outputURLs, nil)
@@ -56,7 +83,9 @@ final class JobRunner {
                 }
 
                 while active < maxConcurrency {
-                    guard let url = iterator.next() else { break }
+                    guard let pair = iterator.next() else { break }
+                    let url = pair.source
+                    let reserved = pair.reserved
                     active += 1
                     group.addTask {
                         autoreleasepool {
@@ -65,9 +94,10 @@ final class JobRunner {
                                     source: url,
                                     to: target,
                                     jpegQuality: jpegQuality,
-                                    preserveMetadata: preserveMetadata
+                                    preserveMetadata: preserveMetadata,
+                                    reservedDestination: reserved
                                 )
-                                if replaceOriginal && !result.outputURLs.isEmpty {
+                                if replaceOriginal && outputsAreValid(result.outputURLs) {
                                     try? FileManager.default.trashItem(at: url, resultingItemURL: nil)
                                 }
                                 return (result.outputURLs, nil)
