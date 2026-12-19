@@ -58,10 +58,8 @@ final class RedactEditorController: NSObject, NSWindowDelegate {
             let thumb = page.thumbnail(of: NSSize(width: bounds.width * 2.0, height: bounds.height * 2.0), for: .mediaBox)
             var rect = CGRect(origin: .zero, size: thumb.size)
             loadedCG = thumb.cgImage(forProposedRect: &rect, context: nil, hints: nil)
-        } else if let src = CGImageSourceCreateWithURL(url as CFURL, nil) {
-            loadedCG = CGImageSourceCreateImageAtIndex(src, 0, nil)
         } else {
-            loadedCG = nil
+            loadedCG = ConversionEngine.loadOrientedCGImage(from: url)
         }
 
         guard let cg = loadedCG else {

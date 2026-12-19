@@ -115,7 +115,8 @@ final class WatermarkEditorController: NSObject, NSWindowDelegate {
             for i in 0..<doc.pageCount {
                 autoreleasepool {
                     guard let page = doc.page(at: i) else { return }
-                    let box = page.bounds(for: .mediaBox)
+                    let displaySize = ConversionEngine.orientedPDFPageSize(page)
+                    let box = CGRect(origin: .zero, size: displaySize)
                     pdfCtx.beginPDFPage(ConversionEngine.pdfMediaBoxDictionary(box))
                     page.draw(with: .mediaBox, to: pdfCtx)
 

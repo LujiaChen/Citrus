@@ -78,8 +78,7 @@ final class CropEditorController: NSObject, NSWindowDelegate {
     private var window: NSWindow?
 
     func show(for url: URL) {
-        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let cg = CGImageSourceCreateImageAtIndex(src, 0, nil) else {
+        guard let cg = ConversionEngine.loadOrientedCGImage(from: url) else {
             DebugLog.write("Crop: failed to load \(url.lastPathComponent)")
             return
         }

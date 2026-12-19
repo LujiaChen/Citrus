@@ -94,8 +94,15 @@ final class RadialWheelPanel {
 
         let size = diameter
         let canvas = size + 36
-        let frame = NSRect(x: screenPoint.x - canvas / 2, y: screenPoint.y - canvas / 2, width: canvas, height: canvas)
-        self.centerPoint = screenPoint
+        var originX = screenPoint.x - canvas / 2
+        var originY = screenPoint.y - canvas / 2
+        if let screen = NSScreen.screens.first(where: { $0.frame.contains(screenPoint) }) ?? NSScreen.main {
+            let vf = screen.visibleFrame
+            originX = min(max(originX, vf.minX), max(vf.minX, vf.maxX - canvas))
+            originY = min(max(originY, vf.minY), max(vf.minY, vf.maxY - canvas))
+        }
+        let frame = NSRect(x: originX, y: originY, width: canvas, height: canvas)
+        self.centerPoint = NSPoint(x: frame.midX, y: frame.midY)
 
         state.items = items
         state.hoveredIndex = nil
@@ -162,7 +169,7 @@ final class RadialWheelPanel {
         let dy = screenPoint.y - centerPoint.y
         let distance = hypot(dx, dy)
         let innerR = state.diameter * 0.165
-        let outerR = state.diameter * 0.65
+        let outerR = state.diameter * 0.56
 
         let newHover: Int?
         if distance < innerR || distance > outerR {

@@ -125,6 +125,39 @@ enum ConversionEngine {
         return [kCGPDFContextMediaBox: data] as CFDictionary
     }
 
+    static func orientedPDFPageSize(_ page: PDFPage, box: PDFDisplayBox = .mediaBox) -> CGSize {
+        let b = page.bounds(for: box)
+        let rot = ((page.rotation % 360) + 360) % 360
+        return (rot == 90 || rot == 270) ? CGSize(width: b.height, height: b.width) : b.size
+    }
+
+    static func loadOrientedCGImage(from url: URL) -> CGImage? {
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        return loadOrientedCGImage(from: src)
+    }
+
+    static func loadOrientedCGImage(from src: CGImageSource) -> CGImage? {
+        let props = (CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [String: Any]) ?? [:]
+        let orientation = (props[kCGImagePropertyOrientation as String] as? NSNumber)?.intValue ?? 1
+        if orientation == 1 {
+            return CGImageSourceCreateImageAtIndex(src, 0, nil)
+        }
+        let rawW = (props[kCGImagePropertyPixelWidth as String] as? NSNumber)?.intValue ?? 0
+        let rawH = (props[kCGImagePropertyPixelHeight as String] as? NSNumber)?.intValue ?? 0
+        let maxDim = max(rawW, rawH)
+        if maxDim > 0 {
+            let opts: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: maxDim
+            ]
+            if let upright = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) {
+                return upright
+            }
+        }
+        return CGImageSourceCreateImageAtIndex(src, 0, nil)
+    }
+
     static func reserveUniqueOutputURL(for source: URL, newExtension: String, suffix: String = "") throws -> URL {
         let dir = source.deletingLastPathComponent()
         let base = source.deletingPathExtension().lastPathComponent + suffix
@@ -247,7 +280,9 @@ enum ConversionEngine {
            let utType = targetUTType,
            supportedDestinationUTIs.contains(utType.identifier),
            let imageSource = CGImageSourceCreateWithURL(source as CFURL, nil),
-           let cgImage = CGImageSourceCreateImageAtIndex(imageSource, 0, nil),
+           let cgImage = preserveMetadata
+               ? CGImageSourceCreateImageAtIndex(imageSource, 0, nil)
+               : loadOrientedCGImage(from: imageSource),
            let destination = CGImageDestinationCreateWithURL(dest as CFURL, utType.identifier as CFString, 1, nil) {
             var props: [CFString: Any] = [:]
             if preserveMetadata, let meta = CGImageSourceCopyPropertiesAtIndex(imageSource, 0, nil) as? [CFString: Any] {
@@ -357,9 +392,9 @@ enum ConversionEngine {
                     failedPages.append(i + 1)
                     return
                 }
-                let bounds = page.bounds(for: .mediaBox)
-                let pixelW = max(1, Int((bounds.width * scale).rounded()))
-                let pixelH = max(1, Int((bounds.height * scale).rounded()))
+                let displaySize = orientedPDFPageSize(page)
+                let pixelW = max(1, Int((displaySize.width * scale).rounded()))
+                let pixelH = max(1, Int((displaySize.height * scale).rounded()))
                 guard let ctx = CGContext(
                     data: nil,
                     width: pixelW,
@@ -376,7 +411,6 @@ enum ConversionEngine {
                 ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
                 ctx.fill(CGRect(x: 0, y: 0, width: pixelW, height: pixelH))
                 ctx.scaleBy(x: scale, y: scale)
-                ctx.translateBy(x: -bounds.origin.x, y: -bounds.origin.y)
                 page.draw(with: .mediaBox, to: ctx)
 
                 guard let cgImage = ctx.makeImage() else {

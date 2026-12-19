@@ -83,7 +83,7 @@ enum ToolsEngine {
             ]
             if let downsampled = CGImageSourceCreateThumbnailAtIndex(src, 0, thumbOpts as CFDictionary) {
                 finalImage = downsampled
-            } else if let full = CGImageSourceCreateImageAtIndex(src, 0, nil) {
+            } else if let full = ConversionEngine.loadOrientedCGImage(from: src) {
                 let w = CGFloat(full.width)
                 let h = CGFloat(full.height)
                 let scale = maxDim / max(w, h)
@@ -92,7 +92,7 @@ enum ToolsEngine {
                 throw ConversionError.ioFailed("Could not decode image: \(source.lastPathComponent)")
             }
         } else {
-            guard let decoded = CGImageSourceCreateImageAtIndex(src, 0, nil) else {
+            guard let decoded = ConversionEngine.loadOrientedCGImage(from: src) else {
                 throw ConversionError.ioFailed("Could not read image: \(source.lastPathComponent)")
             }
             finalImage = decoded
@@ -133,7 +133,8 @@ enum ToolsEngine {
             throw ConversionError.ioFailed("Could not open PDF: \(source.lastPathComponent)")
         }
         let dest = uniqueOutputURL(for: source, suffix: "_compressed", newExtension: "pdf")
-        var mediaBox = doc.page(at: 0)?.bounds(for: .mediaBox) ?? CGRect(x: 0, y: 0, width: 612, height: 792)
+        var mediaBox = doc.page(at: 0).map { CGRect(origin: .zero, size: ConversionEngine.orientedPDFPageSize($0)) }
+            ?? CGRect(x: 0, y: 0, width: 612, height: 792)
 
         guard let pdfCtx = CGContext(dest as CFURL, mediaBox: &mediaBox, nil) else {
             throw ConversionError.ioFailed("Could not create output PDF context")
@@ -146,9 +147,10 @@ enum ToolsEngine {
         for i in 0..<doc.pageCount {
             autoreleasepool {
                 guard let page = doc.page(at: i) else { return }
-                let pageBox = page.bounds(for: .mediaBox)
-                let pixelW = max(1, Int((pageBox.width * renderScale).rounded()))
-                let pixelH = max(1, Int((pageBox.height * renderScale).rounded()))
+                let displaySize = ConversionEngine.orientedPDFPageSize(page)
+                let pageBox = CGRect(origin: .zero, size: displaySize)
+                let pixelW = max(1, Int((displaySize.width * renderScale).rounded()))
+                let pixelH = max(1, Int((displaySize.height * renderScale).rounded()))
 
                 pdfCtx.beginPDFPage(ConversionEngine.pdfMediaBoxDictionary(pageBox))
                 if let pageCtx = CGContext(
@@ -163,7 +165,6 @@ enum ToolsEngine {
                     pageCtx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
                     pageCtx.fill(CGRect(x: 0, y: 0, width: pixelW, height: pixelH))
                     pageCtx.scaleBy(x: renderScale, y: renderScale)
-                    pageCtx.translateBy(x: -pageBox.origin.x, y: -pageBox.origin.y)
                     page.draw(with: .mediaBox, to: pageCtx)
 
                     if let rendered = pageCtx.makeImage(),
@@ -531,6 +532,10 @@ enum ToolsEngine {
                 hasSensitive = true
                 fields.append(MetadataField(label: "Creator", value: creator, isSensitive: true))
             }
+            if containsPDFXMPMetadata(url: url) {
+                hasSensitive = true
+                fields.append(MetadataField(label: "XMP Metadata", value: "Present (PDFKit cannot strip embedded XMP streams)", isSensitive: true))
+            }
         } else if let fmt, (fmt.category == .video || fmt.category == .audio) {
             let meta = probeMediaMetadata(source: url)
             if let dur = meta.duration {
@@ -739,6 +744,24 @@ enum ToolsEngine {
         case .avif: return UTType("public.avif")
         default: return nil
         }
+    }
+
+    private static func containsPDFXMPMetadata(url: URL) -> Bool {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { try? handle.close() }
+        let markers = [Data("<?xpacket".utf8), Data("/Type /Metadata".utf8), Data("/Type/Metadata".utf8)]
+        let overlap = 32
+        var tail = Data()
+        while let chunk = try? handle.read(upToCount: 65_536), !chunk.isEmpty {
+            let window = tail + chunk
+            for marker in markers {
+                if window.range(of: marker) != nil {
+                    return true
+                }
+            }
+            tail = window.count > overlap ? window.suffix(overlap) : window
+        }
+        return false
     }
 
     private static func fileSizeBytes(of url: URL) -> Int64 {

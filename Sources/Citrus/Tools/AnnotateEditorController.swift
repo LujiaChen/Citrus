@@ -61,8 +61,7 @@ final class AnnotateEditorController: NSObject, NSWindowDelegate {
     private var window: NSWindow?
 
     func show(for url: URL) {
-        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let cg = CGImageSourceCreateImageAtIndex(src, 0, nil) else {
+        guard let cg = ConversionEngine.loadOrientedCGImage(from: url) else {
             DebugLog.write("Annotate: failed to load \(url.lastPathComponent)")
             return
         }
@@ -125,15 +124,15 @@ final class AnnotateEditorController: NSObject, NSWindowDelegate {
         guard let rep, let nsCtx = NSGraphicsContext(bitmapImageRep: rep) else { return nil }
 
         NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = nsCtx
         let ctx = nsCtx.cgContext
         ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
 
-        // Flip into top-left coordinates to match normalized canvas items.
+        // Flip into top-left coordinates and wrap in a flipped NSGraphicsContext so text draws right-side up.
         ctx.translateBy(x: 0, y: CGFloat(h))
         ctx.scaleBy(x: 1, y: -1)
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
 
-        let scaleFactor = max(1.0, CGFloat(min(w, h)) / 600.0)
+        let scaleFactor = max(0.5, CGFloat(w) / 600.0)
         for item in state.items {
             AnnotateRenderer.draw(item: item, in: CGRect(x: 0, y: 0, width: w, height: h), scaleFactor: scaleFactor)
         }

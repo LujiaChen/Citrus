@@ -75,8 +75,7 @@ final class AddBGEditorController: NSObject, NSWindowDelegate {
     private var window: NSWindow?
 
     func show(for url: URL) {
-        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let cg = CGImageSourceCreateImageAtIndex(src, 0, nil) else {
+        guard let cg = ConversionEngine.loadOrientedCGImage(from: url) else {
             DebugLog.write("AddBG: failed to load image \(url.lastPathComponent)")
             return
         }
@@ -174,16 +173,19 @@ final class AddBGEditorController: NSObject, NSWindowDelegate {
         let cr = CGFloat(state.cornerRadius) * scaleFactor
         let roundedPath = CGPath(roundedRect: imgRect, cornerWidth: cr, cornerHeight: cr, transform: nil)
 
-        // Drop shadow
+        // Drop shadow (clipped outside roundedPath so transparent images never get a white backing)
         if state.shadowStrength > 0.01 {
             ctx.saveGState()
+            ctx.addRect(CGRect(x: 0, y: 0, width: canvasW, height: canvasH))
+            ctx.addPath(roundedPath)
+            ctx.clip(using: .evenOdd)
             ctx.setShadow(
                 offset: CGSize(width: 0, height: -14 * scaleFactor),
                 blur: 36 * scaleFactor * CGFloat(state.shadowStrength + 0.35),
                 color: CGColor(red: 0, green: 0, blue: 0, alpha: CGFloat(state.shadowStrength * 0.72))
             )
             ctx.addPath(roundedPath)
-            ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+            ctx.setFillColor(CGColor(red: 0, green: 0, blue: 0, alpha: 1))
             ctx.fillPath()
             ctx.restoreGState()
         }
