@@ -26,7 +26,7 @@ private struct CitrusCheckboxToggleStyle: ToggleStyle {
             HStack(spacing: 8) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 4.5, style: .continuous)
-                        .fill(configuration.isOn ? accent : Color.primary.opacity(0.11))
+                        .fill(configuration.isOn ? accent : Color.primary.opacity(0.12))
                         .frame(width: 15, height: 15)
                     if configuration.isOn {
                         Image(systemName: "checkmark")
@@ -48,47 +48,25 @@ struct SettingsView: View {
     @StateObject private var ui = SettingsUIState()
 
     private let accent = Color(red: 1.0, green: 0.36, blue: 0.0)
-    private let cardFill = Color.primary.opacity(0.038)
+    private let cardFill = Color.primary.opacity(0.05)
     private let borderSubtle = Color.primary.opacity(0.07)
 
     var body: some View {
         VStack(spacing: 0) {
-            // Compact native segmented tab bar matching Tangerine Settings
-            HStack(spacing: 2) {
+            // Native macOS segmented picker so Tahoe renders the Liquid Glass sliding thumb,
+            // stretched full-width right below the titlebar with zero custom focus border.
+            Picker("", selection: $ui.selectedTab) {
                 ForEach(SettingsTab.allCases) { tab in
-                    let isSelected = ui.selectedTab == tab
-                    Button {
-                        withAnimation(.easeOut(duration: 0.12)) {
-                            ui.selectedTab = tab
-                        }
-                    } label: {
-                        Text(tab.rawValue)
-                            .font(.system(size: 12.5, weight: isSelected ? .medium : .regular))
-                            .foregroundStyle(isSelected ? .primary : .secondary)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 5)
-                            .background(
-                                Group {
-                                    if isSelected {
-                                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                            .fill(Color(nsColor: .controlBackgroundColor))
-                                            .shadow(color: .black.opacity(0.08), radius: 1.5, y: 0.5)
-                                            .overlay(
-                                                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                                    .strokeBorder(accent.opacity(0.55), lineWidth: 1)
-                                            )
-                                    }
-                                }
-                            )
-                    }
-                    .buttonStyle(.plain)
-                    .focusEffectDisabled()
+                    Text(tab.rawValue).tag(tab)
                 }
             }
-            .padding(3)
-            .background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-            .padding(.top, 36) // room for transparent-free titlebar traffic lights
-            .padding(.bottom, 10)
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .controlSize(.large)
+            .focusEffectDisabled()
+            .padding(.horizontal, 18)
+            .padding(.top, 10)
+            .padding(.bottom, 8)
 
             Group {
                 switch ui.selectedTab {
@@ -100,7 +78,7 @@ struct SettingsView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(width: 510, height: 590)
+        .frame(width: 520, height: 610)
         .background(Color(nsColor: .windowBackgroundColor))
         .tint(accent)
         .focusEffectDisabled()
@@ -110,24 +88,25 @@ struct SettingsView: View {
 
     private var generalTab: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 10) {
                 sectionHeader("Appearance")
-                card {
-                    HStack {
+                card(spacing: 10) {
+                    HStack(spacing: 12) {
                         Text("Style")
-                            .font(.system(size: 12.5))
-                        Spacer()
+                            .font(.system(size: 13))
                         HStack(spacing: 2) {
                             ForEach(WheelStyle.allCases) { style in
                                 let active = settings.wheelStyle == style
                                 Button {
-                                    settings.wheelStyle = style
+                                    withAnimation(.easeOut(duration: 0.14)) {
+                                        settings.wheelStyle = style
+                                    }
                                 } label: {
                                     Text(style.rawValue)
-                                        .font(.system(size: 12, weight: active ? .semibold : .regular))
-                                        .foregroundStyle(active ? Color.white : Color.primary.opacity(0.8))
-                                        .padding(.horizontal, 12)
-                                        .padding(.vertical, 3.5)
+                                        .font(.system(size: 12.5, weight: active ? .semibold : .regular))
+                                        .foregroundStyle(active ? Color.white : Color.primary.opacity(0.85))
+                                        .padding(.horizontal, 14)
+                                        .padding(.vertical, 4)
                                         .background(
                                             active ? accent : Color.clear,
                                             in: RoundedRectangle(cornerRadius: 6, style: .continuous)
@@ -139,25 +118,25 @@ struct SettingsView: View {
                         }
                         .padding(2)
                         .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        Spacer()
                     }
 
-                    HStack(spacing: 8) {
+                    HStack(spacing: 10) {
                         Text("Wheel Size")
-                            .font(.system(size: 12.5))
+                            .font(.system(size: 13))
                         Image(systemName: "circle")
                             .font(.system(size: 9))
                             .foregroundStyle(.secondary)
-                        Slider(value: $settings.wheelSize, in: 0.75...1.4, step: 0.05)
-                            .controlSize(.small)
+                        Slider(value: $settings.wheelSize, in: 0.75...2.0, step: 0.05)
                             .tint(accent)
                             .focusEffectDisabled()
                         Image(systemName: "circle")
                             .font(.system(size: 14))
                             .foregroundStyle(.secondary)
-                        Text("\(Int(settings.wheelSize * 100))%")
-                            .font(.system(size: 11.5, design: .monospaced))
+                        Text("\(Int((settings.wheelSize * 100).rounded()))%")
+                            .font(.system(size: 12, design: .monospaced))
                             .foregroundStyle(.secondary)
-                            .frame(width: 38, alignment: .trailing)
+                            .frame(width: 42, alignment: .trailing)
                     }
                 }
 
@@ -179,8 +158,8 @@ struct SettingsView: View {
                     Divider().opacity(0.45).padding(.vertical, 2)
 
                     Text("Drag Modifiers")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(.primary.opacity(0.85))
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.primary.opacity(0.9))
                     modifierRow("Conversion wheel", selection: $settings.conversionModifier)
                     modifierRow("Tools wheel", selection: $settings.toolsModifier)
                     modifierRow("Actions wheel", selection: $settings.actionsModifier)
@@ -190,28 +169,28 @@ struct SettingsView: View {
 
                     Divider().opacity(0.45).padding(.vertical, 2)
 
-                    HStack {
+                    HStack(spacing: 12) {
                         Text("Float Behaviour")
-                            .font(.system(size: 12.5))
-                        Spacer()
+                            .font(.system(size: 13))
+                            .frame(width: 155, alignment: .leading)
                         Picker("", selection: $settings.floatBehavior) {
                             ForEach(FloatBehavior.allCases) { b in
                                 Text(b.rawValue).tag(b)
                             }
                         }
                         .labelsHidden()
-                        .controlSize(.small)
                         .tint(accent)
-                        .frame(width: 190)
+                        .frame(maxWidth: .infinity)
                         .focusEffectDisabled()
                     }
-                    HStack {
+                    HStack(spacing: 12) {
                         Text("Terminal app")
-                            .font(.system(size: 12.5))
-                        Spacer()
+                            .font(.system(size: 13))
+                            .frame(width: 155, alignment: .leading)
                         Text(settings.terminalApp)
-                            .font(.system(size: 12))
+                            .font(.system(size: 12.5))
                             .foregroundStyle(.secondary)
+                        Spacer()
                         Button("Choose…") {
                             chooseTerminalApp()
                         }
@@ -235,15 +214,17 @@ struct SettingsView: View {
                 .padding(.top, 2)
             }
             .padding(.horizontal, 18)
-            .padding(.vertical, 12)
+            .padding(.top, 4)
+            .padding(.bottom, 12)
         }
     }
 
     private func sectionHeader(_ text: String) -> some View {
         Text(text)
-            .font(.system(size: 11.5, weight: .medium))
-            .foregroundStyle(.secondary)
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(.primary.opacity(0.85))
             .padding(.leading, 4)
+            .padding(.top, 2)
     }
 
     private func card<Content: View>(spacing: CGFloat = 10, @ViewBuilder content: () -> Content) -> some View {
@@ -251,7 +232,7 @@ struct SettingsView: View {
             content()
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 12)
+        .padding(.vertical, 11)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(cardFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(
@@ -263,26 +244,25 @@ struct SettingsView: View {
     private func toggleRow(_ title: String, isOn: Binding<Bool>) -> some View {
         Toggle(isOn: isOn) {
             Text(title)
-                .font(.system(size: 12.5))
+                .font(.system(size: 13))
         }
         .toggleStyle(CitrusCheckboxToggleStyle(accent: accent))
         .focusEffectDisabled()
     }
 
     private func modifierRow(_ title: String, selection: Binding<ModifierChoice>) -> some View {
-        HStack {
+        HStack(spacing: 12) {
             Text(title)
-                .font(.system(size: 12.5))
-            Spacer()
+                .font(.system(size: 13))
+                .frame(width: 155, alignment: .leading)
             Picker("", selection: selection) {
                 ForEach(ModifierChoice.allCases) { choice in
                     Text(choice.symbol).tag(choice)
                 }
             }
             .labelsHidden()
-            .controlSize(.small)
             .tint(accent)
-            .frame(width: 145)
+            .frame(maxWidth: .infinity)
             .focusEffectDisabled()
         }
     }
@@ -389,7 +369,6 @@ struct SettingsView: View {
                             Text("Quality")
                                 .font(.system(size: 12.5))
                             Slider(value: $settings.jpegQuality, in: 0.4...1.0, step: 0.05)
-                                .controlSize(.small)
                                 .tint(accent)
                                 .focusEffectDisabled()
                             Text("\(Int(settings.jpegQuality * 100))%")

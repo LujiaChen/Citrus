@@ -15,8 +15,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         if window == nil {
             let view = NSHostingView(rootView: SettingsView())
             let w = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 510, height: 590),
-                styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
+                contentRect: NSRect(x: 0, y: 0, width: 520, height: 610),
+                styleMask: [.titled, .closable, .miniaturizable],
                 backing: .buffered,
                 defer: false
             )
