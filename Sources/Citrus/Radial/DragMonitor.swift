@@ -13,9 +13,11 @@ final class DragMonitor {
     private var globalMonitor: Any?
     private var localMonitor: Any?
     private var trackingTimer: Timer?
+    private let dragPasteboard = NSPasteboard(name: .drag)
     private var draggedURLs: [URL] = []
     private var currentMode: WheelMode? = nil
     private var lastChangeCount: Int = -1
+    private var lastPolledLocation: NSPoint = .zero
     private var isDragging: Bool = false
 
     func start() {
@@ -24,12 +26,12 @@ final class DragMonitor {
         let mask: NSEvent.EventTypeMask = [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .flagsChanged]
 
         globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] event in
-            Task { @MainActor in
+            MainActor.assumeIsolated {
                 self?.handle(event: event)
             }
         }
         localMonitor = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
-            Task { @MainActor in
+            MainActor.assumeIsolated {
                 self?.handle(event: event)
             }
             return event
@@ -49,22 +51,28 @@ final class DragMonitor {
             isDragging = false
             draggedURLs = []
             currentMode = nil
-            lastChangeCount = NSPasteboard(name: .drag).changeCount
+            lastChangeCount = dragPasteboard.changeCount
 
         case .leftMouseDragged:
             isDragging = true
-            refreshDraggedFilesIfNeeded()
+            if draggedURLs.isEmpty {
+                refreshDraggedFilesIfNeeded()
+            }
             guard !draggedURLs.isEmpty else { return }
             updateWheelForFlags(event.modifierFlags, mouseLocation: NSEvent.mouseLocation)
 
         case .flagsChanged:
             guard isDragging || (NSEvent.pressedMouseButtons & 1) != 0 else { return }
-            refreshDraggedFilesIfNeeded()
+            if draggedURLs.isEmpty {
+                refreshDraggedFilesIfNeeded()
+            }
             guard !draggedURLs.isEmpty else { return }
             updateWheelForFlags(event.modifierFlags, mouseLocation: NSEvent.mouseLocation)
 
         case .leftMouseUp:
-            DebugLog.write("event.leftMouseUp wheelVisible=\(RadialWheelPanel.shared.isVisible) urls=\(draggedURLs.count)")
+            if RadialWheelPanel.shared.isVisible || !draggedURLs.isEmpty {
+                DebugLog.write("event.leftMouseUp wheelVisible=\(RadialWheelPanel.shared.isVisible) urls=\(draggedURLs.count)")
+            }
             finishDragIfActive(reason: "leftMouseUp")
 
         default:
@@ -77,8 +85,9 @@ final class DragMonitor {
     /// swallows global drag events.
     private func startTrackingTimer() {
         guard trackingTimer == nil else { return }
+        lastPolledLocation = .zero
         let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
-            Task { @MainActor in
+            MainActor.assumeIsolated {
                 self?.pollActiveDrag()
             }
         }
@@ -99,7 +108,10 @@ final class DragMonitor {
         }
 
         let loc = NSEvent.mouseLocation
-        RadialWheelPanel.shared.updatePointer(loc)
+        if loc != lastPolledLocation {
+            lastPolledLocation = loc
+            RadialWheelPanel.shared.updatePointer(loc)
+        }
 
         // Mouse button released? Execute hovered action immediately!
         if (NSEvent.pressedMouseButtons & 1) == 0 {
@@ -132,14 +144,14 @@ final class DragMonitor {
     }
 
     private func refreshDraggedFilesIfNeeded() {
-        let pb = NSPasteboard(name: .drag)
-        guard pb.changeCount != lastChangeCount else { return }
-        lastChangeCount = pb.changeCount
+        let count = dragPasteboard.changeCount
+        guard count != lastChangeCount else { return }
+        lastChangeCount = count
 
         let options: [NSPasteboard.ReadingOptionKey: Any] = [
             .urlReadingFileURLsOnly: true
         ]
-        if let urls = pb.readObjects(forClasses: [NSURL.self], options: options) as? [URL], !urls.isEmpty {
+        if let urls = dragPasteboard.readObjects(forClasses: [NSURL.self], options: options) as? [URL], !urls.isEmpty {
             draggedURLs = urls
             DebugLog.write("draggedURLs detected: \(urls.map(\.lastPathComponent))")
         } else {
@@ -176,32 +188,18 @@ final class DragMonitor {
                 return
             }
 
-            let center = centerLabels(for: mode, urls: draggedURLs)
             DebugLog.write("showWheel mode=\(mode) items=\(items.map(\.label))")
             RadialWheelPanel.shared.show(
                 at: mouseLocation,
                 items: items,
-                centerTitle: center.title,
-                centerSubtitle: center.subtitle,
+                centerTitle: "",
+                centerSubtitle: mode == .conversion ? "" : modeName(mode),
                 isConversionWheel: mode == .conversion
             )
             startTrackingTimer()
         } else {
             RadialWheelPanel.shared.updatePointer(mouseLocation)
         }
-    }
-
-    private func centerLabels(for mode: WheelMode, urls: [URL]) -> (title: String, subtitle: String) {
-        if urls.count > 1 {
-            return ("\(urls.count) items", mode == .conversion ? "" : modeName(mode))
-        }
-        let url = urls[0]
-        if let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
-           let bytes = attrs[.size] as? Int64 {
-            let formatted = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
-            return (formatted, mode == .conversion ? "" : modeName(mode))
-        }
-        return (url.pathExtension.uppercased(), modeName(mode))
     }
 
     private func modeName(_ mode: WheelMode) -> String {

@@ -44,20 +44,26 @@ enum ActionExecutor {
             panel.message = "Choose destination folder for \(urls.count) file\(urls.count == 1 ? "" : "s")"
             NSApp.activate(ignoringOtherApps: true)
             guard panel.runModal() == .OK, let destDir = panel.url else { return }
-            var moved: [URL] = []
-            for url in urls {
-                let target = uniqueDestination(dir: destDir, fileName: url.lastPathComponent)
-                do {
-                    try FileManager.default.moveItem(at: url, to: target)
-                    moved.append(target)
-                } catch {
-                    DebugLog.write("Move failed: \(error.localizedDescription)")
-                    return
+            let revealInFinder = AppSettings.shared.revealInFinder
+            Task.detached(priority: .userInitiated) {
+                var moved: [URL] = []
+                for url in urls {
+                    let target = ConversionEngine.uniqueDestination(dir: destDir, fileName: url.lastPathComponent)
+                    do {
+                        try FileManager.default.moveItem(at: url, to: target)
+                        moved.append(target)
+                    } catch {
+                        DebugLog.write("Move failed: \(error.localizedDescription)")
+                        return
+                    }
                 }
-            }
-            Feedback.success()
-            if AppSettings.shared.revealInFinder {
-                NSWorkspace.shared.activateFileViewerSelecting(moved)
+                let finalMoved = moved
+                await MainActor.run {
+                    Feedback.success()
+                    if revealInFinder && !finalMoved.isEmpty {
+                        NSWorkspace.shared.activateFileViewerSelecting(finalMoved)
+                    }
+                }
             }
 
         case .terminal:
@@ -105,13 +111,15 @@ enum ActionExecutor {
             }
         case .snapshot:
             runBackgroundTool(urls: urls, label: "SNAPSHOT") { url in
-                [try ToolsEngine.videoSnapshot(source: url)]
+                [try await ToolsEngine.videoSnapshot(source: url)]
             }
         case .mergePDF:
+            ProgressHUD.shared.show(title: "Merging PDFs", subtitle: "\(urls.count) file\(urls.count == 1 ? "" : "s")", progress: 0.2)
             Task.detached(priority: .userInitiated) {
                 do {
                     let out = try ToolsEngine.mergePDFs(sources: urls)
                     await MainActor.run {
+                        ProgressHUD.shared.finish(title: "Merged PDF", subtitle: out.lastPathComponent)
                         Feedback.success()
                         if AppSettings.shared.revealInFinder {
                             NSWorkspace.shared.activateFileViewerSelecting([out])
@@ -119,6 +127,9 @@ enum ActionExecutor {
                     }
                 } catch {
                     DebugLog.write("MERGE failed: \(error.localizedDescription)")
+                    await MainActor.run {
+                        ProgressHUD.shared.finish(title: "Merge failed", subtitle: error.localizedDescription, isError: true, autoHideAfter: 4.0)
+                    }
                 }
             }
         case .splitPDF:
@@ -131,15 +142,27 @@ enum ActionExecutor {
     private static func runBackgroundTool(
         urls: [URL],
         label: String,
-        work: @Sendable @escaping (URL) throws -> [URL]
+        work: @Sendable @escaping (URL) async throws -> [URL]
     ) {
+        let total = urls.count
         let revealInFinder = AppSettings.shared.revealInFinder
+        ProgressHUD.shared.show(
+            title: label.capitalized,
+            subtitle: total == 1 ? urls[0].lastPathComponent : "0 / \(total)",
+            progress: 0
+        )
         Task.detached(priority: .userInitiated) {
             var produced: [URL] = []
             var failures: [String] = []
-            for url in urls {
+            for (index, url) in urls.enumerated() {
+                await MainActor.run {
+                    ProgressHUD.shared.update(
+                        subtitle: total == 1 ? url.lastPathComponent : "\(index + 1) / \(total): \(url.lastPathComponent)",
+                        progress: Double(index) / Double(total)
+                    )
+                }
                 do {
-                    produced.append(contentsOf: try work(url))
+                    produced.append(contentsOf: try await work(url))
                 } catch {
                     failures.append("\(url.lastPathComponent): \(error.localizedDescription)")
                     DebugLog.write("\(label) failed for \(url.lastPathComponent): \(error.localizedDescription)")
@@ -149,11 +172,21 @@ enum ActionExecutor {
             let finalFailures = failures
             await MainActor.run {
                 if finalFailures.isEmpty && !finalProduced.isEmpty {
+                    ProgressHUD.shared.finish(
+                        title: "\(label.capitalized) done",
+                        subtitle: finalProduced.count == 1 ? finalProduced[0].lastPathComponent : "\(finalProduced.count) files ready"
+                    )
                     Feedback.success()
                     if revealInFinder {
                         NSWorkspace.shared.activateFileViewerSelecting(finalProduced)
                     }
                 } else if !finalFailures.isEmpty {
+                    ProgressHUD.shared.finish(
+                        title: "\(label.capitalized) failed",
+                        subtitle: finalFailures.first ?? "Unknown error",
+                        isError: true,
+                        autoHideAfter: 4.0
+                    )
                     DebugLog.write("\(label) completed with errors: \(finalFailures.joined(separator: "; "))")
                 }
             }
@@ -161,37 +194,43 @@ enum ActionExecutor {
     }
 
     private static func readQRCode(from url: URL) {
-        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let cgImage = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return }
-        let request = VNDetectBarcodesRequest()
-        request.symbologies = [.qr]
-        let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
-        do {
-            try handler.perform([request])
-            let payloads = (request.results ?? []).compactMap { $0.payloadStringValue }
-            if !payloads.isEmpty {
-                let text = payloads.joined(separator: "\n")
-                let pb = NSPasteboard.general
-                pb.clearContents()
-                pb.setString(text, forType: .string)
-                Feedback.success()
-            }
-        } catch {
-            DebugLog.write("QR scan error: \(error.localizedDescription)")
-        }
-    }
+        Task.detached(priority: .userInitiated) {
+            guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { return }
+            let thumbOpts: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: 2048
+            ]
+            let firstImage = CGImageSourceCreateThumbnailAtIndex(src, 0, thumbOpts as CFDictionary)
+                ?? CGImageSourceCreateImageAtIndex(src, 0, nil)
+            guard let initial = firstImage else { return }
 
-    private static func uniqueDestination(dir: URL, fileName: String) -> URL {
-        let fm = FileManager.default
-        var candidate = dir.appendingPathComponent(fileName)
-        let base = (fileName as NSString).deletingPathExtension
-        let ext = (fileName as NSString).pathExtension
-        var count = 2
-        while fm.fileExists(atPath: candidate.path) {
-            let next = ext.isEmpty ? "\(base) (\(count))" : "\(base) (\(count)).\(ext)"
-            candidate = dir.appendingPathComponent(next)
-            count += 1
+            func detect(in image: CGImage) throws -> [String] {
+                let request = VNDetectBarcodesRequest()
+                request.symbologies = [.qr]
+                let handler = VNImageRequestHandler(cgImage: image, options: [:])
+                try handler.perform([request])
+                return (request.results ?? []).compactMap { $0.payloadStringValue }
+            }
+
+            do {
+                var payloads = try detect(in: initial)
+                if payloads.isEmpty, let fullImage = CGImageSourceCreateImageAtIndex(src, 0, nil),
+                   fullImage.width > initial.width || fullImage.height > initial.height {
+                    payloads = try detect(in: fullImage)
+                }
+                if !payloads.isEmpty {
+                    let text = payloads.joined(separator: "\n")
+                    await MainActor.run {
+                        let pb = NSPasteboard.general
+                        pb.clearContents()
+                        pb.setString(text, forType: .string)
+                        Feedback.success()
+                    }
+                }
+            } catch {
+                DebugLog.write("QR scan error: \(error.localizedDescription)")
+            }
         }
-        return candidate
     }
 }

@@ -10,15 +10,16 @@ final class MetadataPanelState: ObservableObject {
 }
 
 @MainActor
-final class MetadataPanelController {
+final class MetadataPanelController: NSObject, NSWindowDelegate {
     static let shared = MetadataPanelController()
 
     private let state = MetadataPanelState()
     private var window: NSWindow?
+    private var loadGeneration: Int = 0
 
     func show(for url: URL) {
-        let report = ToolsEngine.inspectMetadata(url: url)
-        state.report = report
+        loadGeneration += 1
+        let gen = loadGeneration
         state.isStripping = false
         state.statusMessage = nil
         state.statusIsError = false
@@ -40,14 +41,30 @@ final class MetadataPanelController {
             w.titlebarAppearsTransparent = true
             w.isReleasedWhenClosed = false
             w.level = .floating
+            w.delegate = self
             w.contentView = NSHostingView(rootView: root)
             w.center()
             self.window = w
         }
 
-        window?.title = report.fileName
+        window?.title = url.lastPathComponent
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+
+        Task.detached(priority: .userInitiated) {
+            let report = ToolsEngine.inspectMetadata(url: url)
+            await MainActor.run {
+                guard self.loadGeneration == gen else { return }
+                self.state.report = report
+                self.window?.title = report.fileName
+            }
+        }
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        loadGeneration += 1
+        state.report = nil
+        state.statusMessage = nil
     }
 
     private func stripMetadata() {
@@ -63,6 +80,7 @@ final class MetadataPanelController {
                 let newReport = ToolsEngine.inspectMetadata(url: cleanURL)
                 await MainActor.run {
                     self.state.isStripping = false
+                    guard self.state.report?.url == url else { return }
                     self.state.report = newReport
                     self.state.statusMessage = "Saved clean copy: \(cleanURL.lastPathComponent)"
                     self.state.statusIsError = false
@@ -74,6 +92,7 @@ final class MetadataPanelController {
             } catch {
                 await MainActor.run {
                     self.state.isStripping = false
+                    guard self.state.report?.url == url else { return }
                     self.state.statusMessage = error.localizedDescription
                     self.state.statusIsError = true
                 }

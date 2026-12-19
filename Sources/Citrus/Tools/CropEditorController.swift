@@ -71,7 +71,7 @@ final class CropEditorState: ObservableObject {
 }
 
 @MainActor
-final class CropEditorController {
+final class CropEditorController: NSObject, NSWindowDelegate {
     static let shared = CropEditorController()
 
     private let state = CropEditorState()
@@ -104,6 +104,7 @@ final class CropEditorController {
             w.title = "Crop"
             w.isReleasedWhenClosed = false
             w.level = .floating
+            w.delegate = self
             w.contentView = NSHostingView(rootView: root)
             w.center()
             self.window = w
@@ -112,6 +113,12 @@ final class CropEditorController {
         window?.title = "Crop — \(url.lastPathComponent)"
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        state.sourceURL = nil
+        state.cgImage = nil
+        state.nsImage = nil
     }
 
     private func saveCropped() {
@@ -222,6 +229,7 @@ private struct CropCanvasRepresentable: NSViewRepresentable {
         let v = CropCanvasView()
         v.image = image
         v.cropRect = state.cropRect
+        v.aspectRatio = state.aspect.ratio
         v.onRectChanged = { rect in
             state.cropRect = rect
         }
@@ -230,6 +238,7 @@ private struct CropCanvasRepresentable: NSViewRepresentable {
 
     func updateNSView(_ nsView: CropCanvasView, context: Context) {
         nsView.image = image
+        nsView.aspectRatio = state.aspect.ratio
         if !nsView.isDragging {
             nsView.cropRect = state.cropRect
         }
@@ -240,6 +249,7 @@ private struct CropCanvasRepresentable: NSViewRepresentable {
 private final class CropCanvasView: NSView {
     var image: NSImage? { didSet { needsDisplay = true } }
     var cropRect: CGRect = CGRect(x: 0.1, y: 0.1, width: 0.8, height: 0.8) { didSet { needsDisplay = true } }
+    var aspectRatio: CGFloat? = nil
     var onRectChanged: ((CGRect) -> Void)?
     private(set) var isDragging = false
 
@@ -347,11 +357,34 @@ private final class CropCanvasView: NSView {
             let ny = min(max(initialRect.minY + dy, 0), 1.0 - initialRect.height)
             cropRect = CGRect(x: nx, y: ny, width: initialRect.width, height: initialRect.height)
         } else {
-            let x0 = (min(dragStart.x, clampedX) - draw.minX) / draw.width
-            let y0 = (min(dragStart.y, clampedY) - draw.minY) / draw.height
-            let w = max(0.02, abs(clampedX - dragStart.x) / draw.width)
-            let h = max(0.02, abs(clampedY - dragStart.y) / draw.height)
-            cropRect = CGRect(x: min(x0, 1.0 - w), y: min(y0, 1.0 - h), width: w, height: h)
+            let dxPx = clampedX - dragStart.x
+            let dyPx = clampedY - dragStart.y
+            var rectW = max(12.0, abs(dxPx))
+            var rectH = max(12.0, abs(dyPx))
+            if let ratio = aspectRatio, ratio > 0 {
+                if rectW / rectH > ratio {
+                    rectH = rectW / ratio
+                } else {
+                    rectW = rectH * ratio
+                }
+                let maxW = dxPx >= 0 ? (draw.maxX - dragStart.x) : (dragStart.x - draw.minX)
+                let maxH = dyPx >= 0 ? (draw.maxY - dragStart.y) : (dragStart.y - draw.minY)
+                if rectW > maxW && maxW > 0 {
+                    rectW = maxW
+                    rectH = rectW / ratio
+                }
+                if rectH > maxH && maxH > 0 {
+                    rectH = maxH
+                    rectW = rectH * ratio
+                }
+            }
+            let originX = dxPx >= 0 ? dragStart.x : dragStart.x - rectW
+            let originY = dyPx >= 0 ? dragStart.y : dragStart.y - rectH
+            let x0 = (originX - draw.minX) / draw.width
+            let y0 = (originY - draw.minY) / draw.height
+            let w = max(0.02, rectW / draw.width)
+            let h = max(0.02, rectH / draw.height)
+            cropRect = CGRect(x: min(max(x0, 0), 1.0 - w), y: min(max(y0, 0), 1.0 - h), width: w, height: h)
         }
         onRectChanged?(cropRect)
     }

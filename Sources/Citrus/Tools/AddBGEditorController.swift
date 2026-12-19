@@ -68,7 +68,7 @@ final class AddBGState: ObservableObject {
 }
 
 @MainActor
-final class AddBGEditorController {
+final class AddBGEditorController: NSObject, NSWindowDelegate {
     static let shared = AddBGEditorController()
 
     private let state = AddBGState()
@@ -102,6 +102,7 @@ final class AddBGEditorController {
             w.title = "Add Background"
             w.isReleasedWhenClosed = false
             w.level = .floating
+            w.delegate = self
             w.contentView = NSHostingView(rootView: root)
             w.center()
             self.window = w
@@ -110,6 +111,13 @@ final class AddBGEditorController {
         window?.title = "Add Background — \(url.lastPathComponent)"
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        state.sourceURL = nil
+        state.cgImage = nil
+        state.sourceImage = nil
+        state.statusMessage = nil
     }
 
     private func renderComposite() -> CGImage? {

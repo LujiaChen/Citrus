@@ -112,7 +112,7 @@ enum ConversionMatrix {
         case .subtitle:
             return [.srt, .vtt, .txt].contains(target)
         case .archive:
-            return source == .zip && target == .zip
+            return source == .rar && target == .zip
         case .document:
             if source == .pdf {
                 return [.png, .jpg, .txt].contains(target)

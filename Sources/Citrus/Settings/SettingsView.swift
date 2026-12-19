@@ -14,8 +14,6 @@ private final class SettingsUIState: ObservableObject {
     @Published var selectedTab: SettingsTab = .general
     @Published var selectedFormat: FileFormat = .jpg
     @Published var searchText: String = ""
-    @Published var hoveredRow: FileFormat? = nil
-    @Published var hoveredCol: FileFormat? = nil
 }
 
 struct SettingsView: View {
@@ -518,7 +516,7 @@ struct SettingsView: View {
 
             Text("Citrus")
                 .font(.system(size: 20, weight: .bold, design: .rounded))
-            Text("Version 0.1.1")
+            Text("Version \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.2")")
                 .font(.system(size: 11.5))
                 .foregroundStyle(.secondary)
             Text("Silent background file converter.\nReopen anytime from Spotlight.")

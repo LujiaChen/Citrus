@@ -23,6 +23,13 @@ struct FileMetadataReport {
 }
 
 enum ToolsEngine {
+    private static let metadataDateFormatter: DateFormatter = {
+        let df = DateFormatter()
+        df.dateStyle = .medium
+        df.timeStyle = .short
+        return df
+    }()
+
     // MARK: - Compress
 
     static func compress(source: URL) throws -> URL {
@@ -62,7 +69,7 @@ enum ToolsEngine {
         }
 
         let originalSize = fileSizeBytes(of: source)
-        let targetFormat: FileFormat = (format == .png || format == .tiff) ? format : format
+        let targetFormat = format
         let utType = utType(for: targetFormat) ?? .jpeg
         let dest = uniqueOutputURL(for: source, suffix: "_compressed", newExtension: targetFormat.fileExtension)
 
@@ -105,30 +112,58 @@ enum ToolsEngine {
             throw ConversionError.ioFailed("Could not create output PDF context")
         }
 
-        for i in 0..<doc.pageCount {
-            guard let page = doc.page(at: i) else { continue }
-            let pageBox = page.bounds(for: .mediaBox)
-            let renderScale: CGFloat = 1.5 // ~108-144 DPI depending on page
-            let thumbSize = NSSize(width: max(1, pageBox.width * renderScale), height: max(1, pageBox.height * renderScale))
-            let img = page.thumbnail(of: thumbSize, for: .mediaBox)
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let renderScale: CGFloat = 1.5
+        let jpegProps: CFDictionary = [kCGImageDestinationLossyCompressionQuality: 0.65] as CFDictionary
 
-            pdfCtx.beginPDFPage([kCGPDFContextMediaBox as String: pageBox] as CFDictionary)
-            if let tiff = img.tiffRepresentation,
-               let rep = NSBitmapImageRep(data: tiff),
-               let jpeg = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.65]),
-               let provider = CGDataProvider(data: jpeg as CFData),
-               let cgJpeg = CGImage(
-                   jpegDataProviderSource: provider,
-                   decode: nil,
-                   shouldInterpolate: true,
-                   intent: .defaultIntent
-               ) {
-                pdfCtx.draw(cgJpeg, in: pageBox)
-            } else {
-                page.draw(with: .mediaBox, to: pdfCtx)
+        for i in 0..<doc.pageCount {
+            autoreleasepool {
+                guard let page = doc.page(at: i) else { return }
+                let pageBox = page.bounds(for: .mediaBox)
+                let pixelW = max(1, Int((pageBox.width * renderScale).rounded()))
+                let pixelH = max(1, Int((pageBox.height * renderScale).rounded()))
+
+                pdfCtx.beginPDFPage([kCGPDFContextMediaBox as String: pageBox] as CFDictionary)
+                if let pageCtx = CGContext(
+                    data: nil,
+                    width: pixelW,
+                    height: pixelH,
+                    bitsPerComponent: 8,
+                    bytesPerRow: 0,
+                    space: colorSpace,
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                ) {
+                    pageCtx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+                    pageCtx.fill(CGRect(x: 0, y: 0, width: pixelW, height: pixelH))
+                    pageCtx.scaleBy(x: renderScale, y: renderScale)
+                    pageCtx.translateBy(x: -pageBox.origin.x, y: -pageBox.origin.y)
+                    page.draw(with: .mediaBox, to: pageCtx)
+
+                    if let rendered = pageCtx.makeImage(),
+                       let jpegData = CFDataCreateMutable(nil, 0),
+                       let destImg = CGImageDestinationCreateWithData(jpegData, UTType.jpeg.identifier as CFString, 1, nil) {
+                        CGImageDestinationAddImage(destImg, rendered, jpegProps)
+                        if CGImageDestinationFinalize(destImg),
+                           let provider = CGDataProvider(data: jpegData),
+                           let cgJpeg = CGImage(
+                               jpegDataProviderSource: provider,
+                               decode: nil,
+                               shouldInterpolate: true,
+                               intent: .defaultIntent
+                           ) {
+                            pdfCtx.draw(cgJpeg, in: pageBox)
+                        } else {
+                            page.draw(with: .mediaBox, to: pdfCtx)
+                        }
+                    } else {
+                        page.draw(with: .mediaBox, to: pdfCtx)
+                    }
+                } else {
+                    page.draw(with: .mediaBox, to: pdfCtx)
+                }
+                pdfCtx.endPDFPage()
+                mediaBox = pageBox
             }
-            pdfCtx.endPDFPage()
-            mediaBox = pageBox
         }
         pdfCtx.closePDF()
         return dest
@@ -140,7 +175,7 @@ enum ToolsEngine {
         }
         let dest = uniqueOutputURL(for: source, suffix: "_compressed", newExtension: "mp4")
         let args = [
-            "-y", "-i", source.path,
+            "-nostdin", "-loglevel", "error", "-y", "-i", source.path,
             "-c:v", "libx264", "-crf", "28", "-preset", "medium",
             "-c:a", "aac", "-b:a", "128k",
             "-movflags", "+faststart",
@@ -156,7 +191,7 @@ enum ToolsEngine {
         }
         let dest = uniqueOutputURL(for: source, suffix: "_compressed", newExtension: "m4a")
         let args = [
-            "-y", "-i", source.path,
+            "-nostdin", "-loglevel", "error", "-y", "-i", source.path,
             "-vn", "-c:a", "aac", "-b:a", "96k",
             dest.path
         ]
@@ -178,26 +213,37 @@ enum ToolsEngine {
         let filter = "fps=12,scale=540:-1:flags=lanczos"
         try ConversionEngine.runProcess(
             executable: ffmpeg,
-            arguments: ["-y", "-i", source.path, "-vf", "\(filter),palettegen=stats_mode=diff", paletteURL.path]
+            arguments: ["-nostdin", "-loglevel", "error", "-y", "-i", source.path, "-vf", "\(filter),palettegen=stats_mode=diff", paletteURL.path]
         )
         try ConversionEngine.runProcess(
             executable: ffmpeg,
-            arguments: ["-y", "-i", source.path, "-i", paletteURL.path, "-lavfi", "\(filter) [x]; [x][1:v] paletteuse=dither=bayer:bayer_scale=5", "-loop", "0", dest.path]
+            arguments: ["-nostdin", "-loglevel", "error", "-y", "-i", source.path, "-i", paletteURL.path, "-lavfi", "\(filter) [x]; [x][1:v] paletteuse=dither=bayer:bayer_scale=5", "-loop", "0", dest.path]
         )
         return dest
     }
 
-    static func videoSnapshot(source: URL) throws -> URL {
+    static func videoSnapshot(source: URL) async throws -> URL {
         let dest = uniqueOutputURL(for: source, suffix: "_snapshot", newExtension: "png")
 
         if let ffmpeg = ToolLocator.ffmpeg {
-            let dur = probeDurationSeconds(source: source) ?? 2.0
-            let ts = min(max(dur * 0.25, 0.2), max(dur - 0.1, 0.2))
+            let avDur: Double? = {
+                nil
+            }()
+            var dur = avDur
+            if let cmDur = try? await AVURLAsset(url: source).load(.duration) {
+                let sec = CMTimeGetSeconds(cmDur)
+                if sec.isFinite && sec > 0 { dur = sec }
+            }
+            if dur == nil {
+                dur = probeDurationSeconds(source: source)
+            }
+            let effectiveDur = dur ?? 2.0
+            let ts = min(max(effectiveDur * 0.25, 0.2), max(effectiveDur - 0.1, 0.2))
             let tsStr = String(format: "%.2f", ts)
             do {
                 try ConversionEngine.runProcess(
                     executable: ffmpeg,
-                    arguments: ["-y", "-ss", tsStr, "-i", source.path, "-frames:v", "1", dest.path]
+                    arguments: ["-nostdin", "-loglevel", "error", "-y", "-ss", tsStr, "-i", source.path, "-frames:v", "1", dest.path]
                 )
                 if FileManager.default.fileExists(atPath: dest.path) {
                     return dest
@@ -211,19 +257,7 @@ enum ToolsEngine {
         let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true
         let time = CMTime(seconds: 0.5, preferredTimescale: 600)
-        var capturedImage: CGImage?
-        var capturedError: Error?
-        let sem = DispatchSemaphore(value: 0)
-        generator.generateCGImageAsynchronously(for: time) { img, _, err in
-            capturedImage = img
-            capturedError = err
-            sem.signal()
-        }
-        sem.wait()
-        if let err = capturedError { throw err }
-        guard let cgImage = capturedImage else {
-            throw ConversionError.ioFailed("Could not extract video frame")
-        }
+        let cgImage = try await generator.image(at: time).image
         guard let destination = CGImageDestinationCreateWithURL(dest as CFURL, UTType.png.identifier as CFString, 1, nil) else {
             throw ConversionError.ioFailed("Could not create snapshot PNG")
         }
@@ -278,12 +312,14 @@ enum ToolsEngine {
 
         var outputs: [URL] = []
         for i in 0..<doc.pageCount {
-            guard let page = doc.page(at: i) else { continue }
-            let single = PDFDocument()
-            single.insert(page, at: 0)
-            let dest = folder.appendingPathComponent(String(format: "page_%03d.pdf", i + 1))
-            if single.write(to: dest) {
-                outputs.append(dest)
+            autoreleasepool {
+                guard let page = doc.page(at: i) else { return }
+                let single = PDFDocument()
+                single.insert(page, at: 0)
+                let dest = folder.appendingPathComponent(String(format: "page_%03d.pdf", i + 1))
+                if single.write(to: dest) {
+                    outputs.append(dest)
+                }
             }
         }
         return outputs
@@ -369,7 +405,8 @@ enum ToolsEngine {
                 hasSensitive = true
                 fields.append(MetadataField(label: "Creator", value: creator, isSensitive: true))
             }
-        } else if let dur = probeDurationSeconds(source: url) {
+        } else if let fmt, (fmt.category == .video || fmt.category == .audio),
+                  let dur = probeDurationSeconds(source: url) {
             let mins = Int(dur) / 60
             let secs = Int(dur) % 60
             summaryParts.append(String(format: "%d:%02d", mins, secs))
@@ -377,10 +414,7 @@ enum ToolsEngine {
         }
 
         if let mod = attrs[.modificationDate] as? Date {
-            let df = DateFormatter()
-            df.dateStyle = .medium
-            df.timeStyle = .short
-            fields.append(MetadataField(label: "Modified", value: df.string(from: mod), isSensitive: false))
+            fields.append(MetadataField(label: "Modified", value: metadataDateFormatter.string(from: mod), isSensitive: false))
         }
 
         if let fmt {
@@ -457,12 +491,14 @@ enum ToolsEngine {
             "-v", "error", "-show_entries", "format=duration",
             "-of", "default=noprint_wrappers=1:nokey=1", source.path
         ]
+        proc.standardInput = FileHandle.nullDevice
+        proc.standardError = FileHandle.nullDevice
         let out = Pipe()
         proc.standardOutput = out
-        proc.standardError = Pipe()
         guard (try? proc.run()) != nil else { return nil }
-        proc.waitUntilExit()
         let data = out.fileHandleForReading.readDataToEndOfFile()
+        proc.waitUntilExit()
+        guard proc.terminationStatus == 0 else { return nil }
         return Double(String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")
     }
 
@@ -503,15 +539,6 @@ enum ToolsEngine {
     }
 
     static func uniqueOutputURL(for source: URL, suffix: String, newExtension: String) -> URL {
-        let dir = source.deletingLastPathComponent()
-        let base = source.deletingPathExtension().lastPathComponent
-        let fm = FileManager.default
-        var candidate = dir.appendingPathComponent("\(base)\(suffix).\(newExtension)")
-        var counter = 2
-        while fm.fileExists(atPath: candidate.path) {
-            candidate = dir.appendingPathComponent("\(base)\(suffix) (\(counter)).\(newExtension)")
-            counter += 1
-        }
-        return candidate
+        ConversionEngine.uniqueOutputURL(for: source, newExtension: newExtension, suffix: suffix)
     }
 }

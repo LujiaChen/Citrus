@@ -1,5 +1,57 @@
 import AppKit
+import ImageIO
 import SwiftUI
+
+@MainActor
+private final class ThumbnailCache: ObservableObject {
+    static let shared = ThumbnailCache()
+    private let cache = NSCache<NSString, NSImage>()
+    private var inFlight: Set<String> = []
+    @Published private(set) var revision: Int = 0
+
+    private init() {
+        cache.countLimit = 128
+    }
+
+    func image(for url: URL, maxPixelSize: Int) -> NSImage? {
+        cache.object(forKey: Self.key(for: url, maxPixelSize: maxPixelSize))
+    }
+
+    func requestLoad(url: URL, maxPixelSize: Int) {
+        let keyStr = "\(url.path)@\(maxPixelSize)"
+        let key = keyStr as NSString
+        guard cache.object(forKey: key) == nil, !inFlight.contains(keyStr) else { return }
+        inFlight.insert(keyStr)
+
+        Task.detached(priority: .userInitiated) {
+            let loaded: NSImage? = {
+                guard let fmt = FileFormat.detect(from: url), fmt.category == .image else { return nil }
+                guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+                let opts: [CFString: Any] = [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceShouldCacheImmediately: true,
+                    kCGImageSourceCreateThumbnailWithTransform: true,
+                    kCGImageSourceThumbnailMaxPixelSize: maxPixelSize
+                ]
+                guard let cgThumb = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else {
+                    return nil
+                }
+                return NSImage(cgImage: cgThumb, size: NSSize(width: cgThumb.width, height: cgThumb.height))
+            }()
+            await MainActor.run {
+                self.inFlight.remove(keyStr)
+                if let loaded {
+                    self.cache.setObject(loaded, forKey: key)
+                    self.revision &+= 1
+                }
+            }
+        }
+    }
+
+    private static func key(for url: URL, maxPixelSize: Int) -> NSString {
+        "\(url.path)@\(maxPixelSize)" as NSString
+    }
+}
 
 @MainActor
 final class FloatShelfModel: ObservableObject {
@@ -276,10 +328,18 @@ private struct FloatShelfView: View {
 private struct ThumbnailView: View {
     let url: URL
     let size: CGFloat
+    @ObservedObject private var cache = ThumbnailCache.shared
+
+    private var maxPixelSize: Int {
+        let scale = NSScreen.main?.backingScaleFactor ?? 2.0
+        return Int((size * scale).rounded(.up))
+    }
 
     var body: some View {
+        let _ = cache.revision
+        let cached = cache.image(for: url, maxPixelSize: maxPixelSize)
         Group {
-            if let img = loadThumbnail(url: url) {
+            if let img = cached {
                 Image(nsImage: img)
                     .resizable()
                     .scaledToFill()
@@ -296,10 +356,8 @@ private struct ThumbnailView: View {
                     .frame(width: size, height: size)
             }
         }
-    }
-
-    private func loadThumbnail(url: URL) -> NSImage? {
-        guard let fmt = FileFormat.detect(from: url), fmt.category == .image else { return nil }
-        return NSImage(contentsOf: url)
+        .onAppear {
+            cache.requestLoad(url: url, maxPixelSize: maxPixelSize)
+        }
     }
 }

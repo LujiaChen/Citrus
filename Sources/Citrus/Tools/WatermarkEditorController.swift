@@ -27,7 +27,7 @@ final class WatermarkState: ObservableObject {
 }
 
 @MainActor
-final class WatermarkEditorController {
+final class WatermarkEditorController: NSObject, NSWindowDelegate {
     static let shared = WatermarkEditorController()
 
     private let state = WatermarkState()
@@ -59,6 +59,7 @@ final class WatermarkEditorController {
             w.title = "Watermark PDF"
             w.isReleasedWhenClosed = false
             w.level = .floating
+            w.delegate = self
             w.contentView = NSHostingView(rootView: root)
             w.center()
             self.window = w
@@ -69,50 +70,79 @@ final class WatermarkEditorController {
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    func windowWillClose(_ notification: Notification) {
+        state.sourceURL = nil
+        state.pagePreview = nil
+    }
+
     private func saveWatermarked() {
-        guard let url = state.sourceURL, let doc = PDFDocument(url: url) else { return }
+        guard let url = state.sourceURL else { return }
         let wmText = state.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !wmText.isEmpty else { return }
 
-        let dest = ToolsEngine.uniqueOutputURL(for: url, suffix: "_watermarked", newExtension: "pdf")
-        var mediaBox = doc.page(at: 0)?.bounds(for: .mediaBox) ?? CGRect(x: 0, y: 0, width: 612, height: 792)
-        guard let pdfCtx = CGContext(dest as CFURL, mediaBox: &mediaBox, nil) else { return }
-
-        let font = NSFont.systemFont(ofSize: CGFloat(state.fontSize), weight: .bold)
+        let fontSize = CGFloat(state.fontSize)
         let color = state.currentNSColor
         let radians = CGFloat(state.angle) * .pi / 180.0
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: font,
-            .foregroundColor: color
-        ]
-        let str = wmText as NSString
-        let textSize = str.size(withAttributes: attrs)
+        let revealInFinder = AppSettings.shared.revealInFinder
 
-        for i in 0..<doc.pageCount {
-            guard let page = doc.page(at: i) else { continue }
-            let box = page.bounds(for: .mediaBox)
-            pdfCtx.beginPDFPage([kCGPDFContextMediaBox as String: box] as CFDictionary)
-            page.draw(with: .mediaBox, to: pdfCtx)
-
-            let nsCtx = NSGraphicsContext(cgContext: pdfCtx, flipped: false)
-            NSGraphicsContext.saveGraphicsState()
-            NSGraphicsContext.current = nsCtx
-            pdfCtx.saveGState()
-            pdfCtx.translateBy(x: box.midX, y: box.midY)
-            pdfCtx.rotate(by: radians)
-            str.draw(at: NSPoint(x: -textSize.width * 0.5, y: -textSize.height * 0.5), withAttributes: attrs)
-            pdfCtx.restoreGState()
-            NSGraphicsContext.restoreGraphicsState()
-
-            pdfCtx.endPDFPage()
-        }
-        pdfCtx.closePDF()
-
-        Feedback.success()
-        if AppSettings.shared.revealInFinder {
-            NSWorkspace.shared.activateFileViewerSelecting([dest])
-        }
         window?.close()
+        ProgressHUD.shared.show(title: "Watermarking PDF", subtitle: url.lastPathComponent, progress: 0.2)
+
+        Task.detached(priority: .userInitiated) {
+            guard let doc = PDFDocument(url: url) else {
+                await MainActor.run {
+                    ProgressHUD.shared.finish(title: "Watermark failed", subtitle: "Could not open PDF", isError: true)
+                }
+                return
+            }
+
+            let dest = ToolsEngine.uniqueOutputURL(for: url, suffix: "_watermarked", newExtension: "pdf")
+            var mediaBox = doc.page(at: 0)?.bounds(for: .mediaBox) ?? CGRect(x: 0, y: 0, width: 612, height: 792)
+            guard let pdfCtx = CGContext(dest as CFURL, mediaBox: &mediaBox, nil) else {
+                await MainActor.run {
+                    ProgressHUD.shared.finish(title: "Watermark failed", subtitle: "Could not create output PDF", isError: true)
+                }
+                return
+            }
+
+            let font = NSFont.systemFont(ofSize: fontSize, weight: .bold)
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: font,
+                .foregroundColor: color
+            ]
+            let str = wmText as NSString
+            let textSize = str.size(withAttributes: attrs)
+
+            for i in 0..<doc.pageCount {
+                autoreleasepool {
+                    guard let page = doc.page(at: i) else { return }
+                    let box = page.bounds(for: .mediaBox)
+                    pdfCtx.beginPDFPage([kCGPDFContextMediaBox as String: box] as CFDictionary)
+                    page.draw(with: .mediaBox, to: pdfCtx)
+
+                    let nsCtx = NSGraphicsContext(cgContext: pdfCtx, flipped: false)
+                    NSGraphicsContext.saveGraphicsState()
+                    NSGraphicsContext.current = nsCtx
+                    pdfCtx.saveGState()
+                    pdfCtx.translateBy(x: box.midX, y: box.midY)
+                    pdfCtx.rotate(by: radians)
+                    str.draw(at: NSPoint(x: -textSize.width * 0.5, y: -textSize.height * 0.5), withAttributes: attrs)
+                    pdfCtx.restoreGState()
+                    NSGraphicsContext.restoreGraphicsState()
+
+                    pdfCtx.endPDFPage()
+                }
+            }
+            pdfCtx.closePDF()
+
+            await MainActor.run {
+                ProgressHUD.shared.finish(title: "Watermarked PDF", subtitle: dest.lastPathComponent)
+                Feedback.success()
+                if revealInFinder {
+                    NSWorkspace.shared.activateFileViewerSelecting([dest])
+                }
+            }
+        }
     }
 }
 

@@ -32,8 +32,9 @@ final class RedactEditorState: ObservableObject {
 }
 
 @MainActor
-final class RedactEditorController {
+final class RedactEditorController: NSObject, NSWindowDelegate {
     static let shared = RedactEditorController()
+    private static let ciContext = CIContext(options: [.cacheIntermediates: false])
 
     private let state = RedactEditorState()
     private var window: NSWindow?
@@ -83,6 +84,7 @@ final class RedactEditorController {
             w.title = "Redact"
             w.isReleasedWhenClosed = false
             w.level = .floating
+            w.delegate = self
             w.contentView = NSHostingView(rootView: root)
             w.center()
             self.window = w
@@ -93,8 +95,18 @@ final class RedactEditorController {
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    func windowWillClose(_ notification: Notification) {
+        state.sourceURL = nil
+        state.cgImage = nil
+        state.nsImage = nil
+        state.boxes = []
+        state.detectedTextBoxes = []
+        state.isScanningOCR = false
+        state.statusMessage = nil
+    }
+
     private func scanOCR() {
-        guard let cg = state.cgImage, !state.isScanningOCR else { return }
+        guard let targetURL = state.sourceURL, let cg = state.cgImage, !state.isScanningOCR else { return }
         state.isScanningOCR = true
         state.statusMessage = "Scanning text with Vision..."
 
@@ -116,12 +128,14 @@ final class RedactEditorController {
                     ).insetBy(dx: -0.004, dy: -0.003)
                 }
                 await MainActor.run {
+                    guard self.state.sourceURL == targetURL else { return }
                     self.state.isScanningOCR = false
                     self.state.detectedTextBoxes = rects
                     self.state.statusMessage = rects.isEmpty ? "No text detected" : "Found \(rects.count) text regions — click any to redact"
                 }
             } catch {
                 await MainActor.run {
+                    guard self.state.sourceURL == targetURL else { return }
                     self.state.isScanningOCR = false
                     self.state.statusMessage = "OCR failed: \(error.localizedDescription)"
                 }
@@ -147,24 +161,9 @@ final class RedactEditorController {
         let fullRect = CGRect(x: 0, y: 0, width: w, height: h)
         ctx.draw(cg, in: fullRect)
 
-        // Prepare filtered source for pixelate / blur if needed
-        let filteredCG: CGImage? = {
-            guard state.style != .black else { return nil }
-            let ciInput = CIImage(cgImage: cg)
-            let ciContext = CIContext(options: nil)
-            let output: CIImage?
-            if state.style == .pixelate {
-                let scale = max(12.0, Double(min(w, h)) / 36.0)
-                output = ciInput.applyingFilter("CIPixellate", parameters: [kCIInputScaleKey: scale])
-                    .cropped(to: ciInput.extent)
-            } else {
-                let radius = max(14.0, Double(min(w, h)) / 42.0)
-                output = ciInput.applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: radius])
-                    .cropped(to: ciInput.extent)
-            }
-            guard let out = output else { return nil }
-            return ciContext.createCGImage(out, from: ciInput.extent)
-        }()
+        let ciInput = state.style == .black ? nil : CIImage(cgImage: cg)
+        let pixScale = max(12.0, Double(min(w, h)) / 36.0)
+        let blurRadius = max(14.0, Double(min(w, h)) / 42.0)
 
         for box in state.boxes {
             let r = box.rect
@@ -174,15 +173,26 @@ final class RedactEditorController {
                 y: (1.0 - r.origin.y - r.size.height) * CGFloat(h),
                 width: r.size.width * CGFloat(w),
                 height: r.size.height * CGFloat(h)
-            )
-            if state.style == .black || filteredCG == nil {
+            ).intersection(fullRect).integral
+            guard !pxRect.isEmpty else { continue }
+
+            if state.style == .black || ciInput == nil {
                 ctx.setFillColor(CGColor(red: 0.04, green: 0.04, blue: 0.05, alpha: 1.0))
                 ctx.fill(pxRect)
-            } else if let f = filteredCG {
-                ctx.saveGState()
-                ctx.clip(to: pxRect)
-                ctx.draw(f, in: fullRect)
-                ctx.restoreGState()
+            } else if let input = ciInput {
+                let pad = CGFloat(state.style == .pixelate ? ceil(pixScale) : ceil(blurRadius * 3.0))
+                let sourceRegion = pxRect.insetBy(dx: -pad, dy: -pad).intersection(fullRect)
+                let croppedInput = input.cropped(to: sourceRegion).clampedToExtent()
+                let filtered: CIImage
+                if state.style == .pixelate {
+                    filtered = croppedInput.applyingFilter("CIPixellate", parameters: [kCIInputScaleKey: pixScale])
+                } else {
+                    filtered = croppedInput.applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: blurRadius])
+                }
+                let finalRegion = filtered.cropped(to: pxRect)
+                if let patch = Self.ciContext.createCGImage(finalRegion, from: pxRect) {
+                    ctx.draw(patch, in: pxRect)
+                }
             }
         }
 

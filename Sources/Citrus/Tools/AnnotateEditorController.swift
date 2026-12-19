@@ -54,7 +54,7 @@ final class AnnotateState: ObservableObject {
 }
 
 @MainActor
-final class AnnotateEditorController {
+final class AnnotateEditorController: NSObject, NSWindowDelegate {
     static let shared = AnnotateEditorController()
 
     private let state = AnnotateState()
@@ -88,6 +88,7 @@ final class AnnotateEditorController {
             w.title = "Annotate"
             w.isReleasedWhenClosed = false
             w.level = .floating
+            w.delegate = self
             w.contentView = NSHostingView(rootView: root)
             w.center()
             self.window = w
@@ -96,6 +97,13 @@ final class AnnotateEditorController {
         window?.title = "Annotate — \(url.lastPathComponent)"
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        state.sourceURL = nil
+        state.cgImage = nil
+        state.nsImage = nil
+        state.items = []
     }
 
     private func renderAnnotated() -> CGImage? {
@@ -339,6 +347,8 @@ private final class AnnotateCanvasView: NSView {
 
     private var activeItem: AnnotateItem?
     private var strokePoints: [CGPoint] = []
+    private var strokeColor: NSColor = .black
+    private var strokeWidth: CGFloat = 4.0
     private var startPoint: CGPoint?
 
     override var isFlipped: Bool { true }
@@ -369,7 +379,18 @@ private final class AnnotateCanvasView: NSView {
         for item in items {
             AnnotateRenderer.draw(item: item, in: draw, scaleFactor: sf)
         }
-        if let active = activeItem {
+        if strokePoints.count >= 2 {
+            let path = NSBezierPath()
+            path.lineWidth = strokeWidth * sf
+            path.lineCapStyle = .round
+            path.lineJoinStyle = .round
+            path.move(to: CGPoint(x: draw.minX + strokePoints[0].x * draw.width, y: draw.minY + strokePoints[0].y * draw.height))
+            for pt in strokePoints.dropFirst() {
+                path.line(to: CGPoint(x: draw.minX + pt.x * draw.width, y: draw.minY + pt.y * draw.height))
+            }
+            strokeColor.setStroke()
+            path.stroke()
+        } else if let active = activeItem {
             AnnotateRenderer.draw(item: active, in: draw, scaleFactor: sf)
         }
     }
@@ -397,7 +418,9 @@ private final class AnnotateCanvasView: NSView {
         startPoint = np
         if state.tool == .pen {
             strokePoints = [np]
-            activeItem = .stroke(id: UUID(), points: strokePoints, color: state.currentNSColor, width: CGFloat(state.lineWidth))
+            strokeColor = state.currentNSColor
+            strokeWidth = CGFloat(state.lineWidth)
+            activeItem = nil
         }
     }
 
@@ -409,7 +432,6 @@ private final class AnnotateCanvasView: NSView {
         switch state.tool {
         case .pen:
             strokePoints.append(np)
-            activeItem = .stroke(id: UUID(), points: strokePoints, color: state.currentNSColor, width: CGFloat(state.lineWidth))
         case .arrow:
             activeItem = .arrow(id: UUID(), start: start, end: np, color: state.currentNSColor, width: CGFloat(state.lineWidth))
         case .rect:
@@ -422,7 +444,9 @@ private final class AnnotateCanvasView: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
-        if let active = activeItem {
+        if strokePoints.count >= 2 {
+            state?.items.append(.stroke(id: UUID(), points: strokePoints, color: strokeColor, width: strokeWidth))
+        } else if let active = activeItem {
             state?.items.append(active)
         }
         activeItem = nil

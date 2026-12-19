@@ -15,7 +15,7 @@ final class SignPDFState: ObservableObject {
 }
 
 @MainActor
-final class SignPDFEditorController {
+final class SignPDFEditorController: NSObject, NSWindowDelegate {
     static let shared = SignPDFEditorController()
 
     private let state = SignPDFState()
@@ -52,6 +52,7 @@ final class SignPDFEditorController {
             w.title = "Sign PDF"
             w.isReleasedWhenClosed = false
             w.level = .floating
+            w.delegate = self
             w.contentView = NSHostingView(rootView: root)
             w.center()
             self.window = w
@@ -62,6 +63,13 @@ final class SignPDFEditorController {
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    func windowWillClose(_ notification: Notification) {
+        pdfDoc = nil
+        state.sourceURL = nil
+        state.pagePreview = nil
+        state.strokes = []
+    }
+
     private func updatePreview() {
         guard let doc = pdfDoc,
               let page = doc.page(at: min(max(state.selectedPageIndex, 0), doc.pageCount - 1)) else { return }
@@ -70,56 +78,83 @@ final class SignPDFEditorController {
     }
 
     private func saveSignedPDF() {
-        guard let url = state.sourceURL, let doc = PDFDocument(url: url), !state.strokes.isEmpty else { return }
-        let targetPageIdx = min(max(state.selectedPageIndex, 0), doc.pageCount - 1)
-        let dest = ToolsEngine.uniqueOutputURL(for: url, suffix: "_signed", newExtension: "pdf")
-        var mediaBox = doc.page(at: 0)?.bounds(for: .mediaBox) ?? CGRect(x: 0, y: 0, width: 612, height: 792)
-        guard let pdfCtx = CGContext(dest as CFURL, mediaBox: &mediaBox, nil) else { return }
+        guard let url = state.sourceURL, !state.strokes.isEmpty else { return }
+        let targetPageIdx = state.selectedPageIndex
+        let strokes = state.strokes
+        let sigCenter = state.signatureCenter
+        let sigScale = CGFloat(state.signatureScale)
+        let revealInFinder = AppSettings.shared.revealInFinder
 
-        for i in 0..<doc.pageCount {
-            guard let page = doc.page(at: i) else { continue }
-            let box = page.bounds(for: .mediaBox)
-            pdfCtx.beginPDFPage([kCGPDFContextMediaBox as String: box] as CFDictionary)
-            page.draw(with: .mediaBox, to: pdfCtx)
+        window?.close()
+        ProgressHUD.shared.show(title: "Signing PDF", subtitle: url.lastPathComponent, progress: 0.2)
 
-            if i == targetPageIdx {
-                let sigW = box.width * CGFloat(state.signatureScale)
-                let sigH = sigW * 0.42
-                let cx = box.minX + state.signatureCenter.x * box.width
-                let cy = box.minY + (1.0 - state.signatureCenter.y) * box.height
-                let sigRect = CGRect(x: cx - sigW * 0.5, y: cy - sigH * 0.5, width: sigW, height: sigH)
-
-                pdfCtx.saveGState()
-                pdfCtx.setStrokeColor(CGColor(red: 0.05, green: 0.12, blue: 0.35, alpha: 1.0))
-                pdfCtx.setLineWidth(2.2)
-                pdfCtx.setLineCap(.round)
-                pdfCtx.setLineJoin(.round)
-
-                for stroke in state.strokes where stroke.count >= 2 {
-                    pdfCtx.move(to: CGPoint(
-                        x: sigRect.minX + stroke[0].x * sigRect.width,
-                        y: sigRect.minY + (1.0 - stroke[0].y) * sigRect.height
-                    ))
-                    for pt in stroke.dropFirst() {
-                        pdfCtx.addLine(to: CGPoint(
-                            x: sigRect.minX + pt.x * sigRect.width,
-                            y: sigRect.minY + (1.0 - pt.y) * sigRect.height
-                        ))
-                    }
-                    pdfCtx.strokePath()
+        Task.detached(priority: .userInitiated) {
+            guard let doc = PDFDocument(url: url), doc.pageCount > 0 else {
+                await MainActor.run {
+                    ProgressHUD.shared.finish(title: "Sign failed", subtitle: "Could not open PDF", isError: true)
                 }
-                pdfCtx.restoreGState()
+                return
             }
 
-            pdfCtx.endPDFPage()
-        }
-        pdfCtx.closePDF()
+            let clampedIdx = min(max(targetPageIdx, 0), doc.pageCount - 1)
+            let dest = ToolsEngine.uniqueOutputURL(for: url, suffix: "_signed", newExtension: "pdf")
+            var mediaBox = doc.page(at: 0)?.bounds(for: .mediaBox) ?? CGRect(x: 0, y: 0, width: 612, height: 792)
+            guard let pdfCtx = CGContext(dest as CFURL, mediaBox: &mediaBox, nil) else {
+                await MainActor.run {
+                    ProgressHUD.shared.finish(title: "Sign failed", subtitle: "Could not create output PDF", isError: true)
+                }
+                return
+            }
 
-        Feedback.success()
-        if AppSettings.shared.revealInFinder {
-            NSWorkspace.shared.activateFileViewerSelecting([dest])
+            for i in 0..<doc.pageCount {
+                autoreleasepool {
+                    guard let page = doc.page(at: i) else { return }
+                    let box = page.bounds(for: .mediaBox)
+                    pdfCtx.beginPDFPage([kCGPDFContextMediaBox as String: box] as CFDictionary)
+                    page.draw(with: .mediaBox, to: pdfCtx)
+
+                    if i == clampedIdx {
+                        let sigW = box.width * sigScale
+                        let sigH = sigW * 0.42
+                        let cx = box.minX + sigCenter.x * box.width
+                        let cy = box.minY + (1.0 - sigCenter.y) * box.height
+                        let sigRect = CGRect(x: cx - sigW * 0.5, y: cy - sigH * 0.5, width: sigW, height: sigH)
+
+                        pdfCtx.saveGState()
+                        pdfCtx.setStrokeColor(CGColor(red: 0.05, green: 0.12, blue: 0.35, alpha: 1.0))
+                        pdfCtx.setLineWidth(2.2)
+                        pdfCtx.setLineCap(.round)
+                        pdfCtx.setLineJoin(.round)
+
+                        for stroke in strokes where stroke.count >= 2 {
+                            pdfCtx.move(to: CGPoint(
+                                x: sigRect.minX + stroke[0].x * sigRect.width,
+                                y: sigRect.minY + (1.0 - stroke[0].y) * sigRect.height
+                            ))
+                            for pt in stroke.dropFirst() {
+                                pdfCtx.addLine(to: CGPoint(
+                                    x: sigRect.minX + pt.x * sigRect.width,
+                                    y: sigRect.minY + (1.0 - pt.y) * sigRect.height
+                                ))
+                            }
+                            pdfCtx.strokePath()
+                        }
+                        pdfCtx.restoreGState()
+                    }
+
+                    pdfCtx.endPDFPage()
+                }
+            }
+            pdfCtx.closePDF()
+
+            await MainActor.run {
+                ProgressHUD.shared.finish(title: "Signed PDF", subtitle: dest.lastPathComponent)
+                Feedback.success()
+                if revealInFinder {
+                    NSWorkspace.shared.activateFileViewerSelecting([dest])
+                }
+            }
         }
-        window?.close()
     }
 }
 

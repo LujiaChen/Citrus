@@ -78,6 +78,12 @@ enum ConversionEngine {
             return ConversionResult(sourceURL: source, outputURLs: [dest])
         }
 
+        // Archive RAR -> ZIP
+        if sourceFormat == .rar && target == .zip {
+            let out = try convertRARToZIP(source: source)
+            return ConversionResult(sourceURL: source, outputURLs: [out])
+        }
+
         throw ConversionError.unsupported("\(sourceFormat.label) → \(target.label)")
     }
 
@@ -109,6 +115,41 @@ enum ConversionEngine {
         return candidate
     }
 
+    static func uniqueDestination(dir: URL, fileName: String) -> URL {
+        let fm = FileManager.default
+        var candidate = dir.appendingPathComponent(fileName)
+        let base = (fileName as NSString).deletingPathExtension
+        let ext = (fileName as NSString).pathExtension
+        var count = 2
+        while fm.fileExists(atPath: candidate.path) {
+            let next = ext.isEmpty ? "\(base) (\(count))" : "\(base) (\(count)).\(ext)"
+            candidate = dir.appendingPathComponent(next)
+            count += 1
+        }
+        return candidate
+    }
+
+    private static func convertRARToZIP(source: URL) throws -> URL {
+        guard let unar = ToolLocator.unar else {
+            throw ConversionError.missingTool("unar (brew install unar)")
+        }
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent("citrus_rar_\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempDir) }
+
+        try runProcess(executable: unar, arguments: ["-q", "-o", tempDir.path, source.path])
+
+        let dest = uniqueOutputURL(for: source, newExtension: "zip")
+        let items = try fm.contentsOfDirectory(atPath: tempDir.path)
+        guard !items.isEmpty else {
+            throw ConversionError.ioFailed("Archive is empty: \(source.lastPathComponent)")
+        }
+
+        try runProcess(executable: "/usr/bin/zip", arguments: ["-r", "-q", dest.path] + items, currentDirectory: tempDir)
+        return dest
+    }
+
     // MARK: - Images
 
     private static func convertImage(
@@ -124,7 +165,7 @@ enum ConversionEngine {
         if sourceFormat == .webp || sourceFormat == .avif || sourceFormat == .svg
             || target == .webp || target == .avif || target == .gif {
             if let ffmpeg = ToolLocator.ffmpeg {
-                var args = ["-y", "-i", source.path]
+                var args = ["-nostdin", "-loglevel", "error", "-y", "-i", source.path]
                 if target == .webp {
                     args += ["-q:v", "\(Int(jpegQuality * 100))"]
                 } else if target == .avif {
@@ -141,7 +182,7 @@ enum ConversionEngine {
             }
         }
 
-        // Native ImageIO path for JPG, PNG, HEIC, TIFF, GIF
+        // Native ImageIO path for JPG, PNG, HEIC, TIFF, GIF (and WebP/AVIF when supported)
         guard let imageSource = CGImageSourceCreateWithURL(source as CFURL, nil),
               let cgImage = CGImageSourceCreateImageAtIndex(imageSource, 0, nil) else {
             throw ConversionError.ioFailed("Failed to decode image \(source.lastPathComponent)")
@@ -154,8 +195,19 @@ enum ConversionEngine {
         case .heic: utType = .heic
         case .tiff: utType = .tiff
         case .gif: utType = .gif
+        case .webp: utType = .webP
+        case .avif:
+            guard let avifType = UTType("public.avif") else {
+                throw ConversionError.missingTool("ffmpeg (required for AVIF encoding)")
+            }
+            utType = avifType
         default:
             throw ConversionError.unsupported("ImageIO target \(target.label)")
+        }
+
+        let supported = (CGImageDestinationCopyTypeIdentifiers() as? [String]) ?? []
+        guard supported.contains(utType.identifier) else {
+            throw ConversionError.missingTool("ffmpeg (required for \(target.label) encoding)")
         }
 
         guard let destination = CGImageDestinationCreateWithURL(dest as CFURL, utType.identifier as CFString, 1, nil) else {
@@ -166,7 +218,7 @@ enum ConversionEngine {
         if preserveMetadata, let meta = CGImageSourceCopyPropertiesAtIndex(imageSource, 0, nil) as? [CFString: Any] {
             props = meta
         }
-        if target == .jpg || target == .heic {
+        if target == .jpg || target == .heic || target == .webp || target == .avif {
             props[kCGImageDestinationLossyCompressionQuality] = jpegQuality
         }
         CGImageDestinationAddImage(destination, cgImage, props as CFDictionary)
@@ -219,32 +271,53 @@ enum ConversionEngine {
             outputDir = source.deletingLastPathComponent()
         }
 
+        let utType: UTType = target == .jpg ? .jpeg : .png
+        let props: CFDictionary? = target == .jpg
+            ? ([kCGImageDestinationLossyCompressionQuality: jpegQuality] as CFDictionary)
+            : nil
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let scale: CGFloat = 2.0
+
         for i in 0..<pageCount {
-            guard let page = doc.page(at: i) else { continue }
-            let bounds = page.bounds(for: .mediaBox)
-            let scale: CGFloat = 2.0
-            let size = NSSize(width: bounds.width * scale, height: bounds.height * scale)
-            let img = page.thumbnail(of: size, for: .mediaBox)
-            guard let tiff = img.tiffRepresentation,
-                  let bitmap = NSBitmapImageRep(data: tiff) else { continue }
+            autoreleasepool {
+                guard let page = doc.page(at: i) else { return }
+                let bounds = page.bounds(for: .mediaBox)
+                let pixelW = max(1, Int((bounds.width * scale).rounded()))
+                let pixelH = max(1, Int((bounds.height * scale).rounded()))
+                guard let ctx = CGContext(
+                    data: nil,
+                    width: pixelW,
+                    height: pixelH,
+                    bitsPerComponent: 8,
+                    bytesPerRow: 0,
+                    space: colorSpace,
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                ) else { return }
 
-            let data: Data?
-            if target == .jpg {
-                data = bitmap.representation(using: .jpeg, properties: [.compressionFactor: jpegQuality])
-            } else {
-                data = bitmap.representation(using: .png, properties: [:])
-            }
-            guard let outData = data else { continue }
+                ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+                ctx.fill(CGRect(x: 0, y: 0, width: pixelW, height: pixelH))
+                ctx.scaleBy(x: scale, y: scale)
+                ctx.translateBy(x: -bounds.origin.x, y: -bounds.origin.y)
+                page.draw(with: .mediaBox, to: ctx)
 
-            let dest: URL
-            if pageCount > 1 {
-                let name = String(format: "page_%03d.%@", i + 1, target.fileExtension)
-                dest = outputDir.appendingPathComponent(name)
-            } else {
-                dest = uniqueOutputURL(for: source, newExtension: target.fileExtension)
+                guard let cgImage = ctx.makeImage() else { return }
+
+                let dest: URL
+                if pageCount > 1 {
+                    let name = String(format: "page_%03d.%@", i + 1, target.fileExtension)
+                    dest = outputDir.appendingPathComponent(name)
+                } else {
+                    dest = uniqueOutputURL(for: source, newExtension: target.fileExtension)
+                }
+
+                guard let destination = CGImageDestinationCreateWithURL(dest as CFURL, utType.identifier as CFString, 1, nil) else {
+                    return
+                }
+                CGImageDestinationAddImage(destination, cgImage, props)
+                if CGImageDestinationFinalize(destination) {
+                    outputs.append(dest)
+                }
             }
-            try outData.write(to: dest)
-            outputs.append(dest)
         }
 
         return ConversionResult(sourceURL: source, outputURLs: outputs)
@@ -257,7 +330,7 @@ enum ConversionEngine {
             throw ConversionError.missingTool("ffmpeg (expected at /opt/homebrew/bin/ffmpeg)")
         }
         let dest = uniqueOutputURL(for: source, newExtension: target.fileExtension)
-        var args = ["-y", "-i", source.path]
+        var args = ["-nostdin", "-loglevel", "error", "-y", "-i", source.path]
 
         switch target {
         case .gif:
@@ -330,26 +403,57 @@ enum ConversionEngine {
         return dest
     }
 
-    // MARK: - Subprocess
+    // MARK: - Subprocess (Deadlock-safe stderr tail draining)
 
-    static func runProcess(executable: String, arguments: [String]) throws {
+    static func runProcess(
+        executable: String,
+        arguments: [String],
+        currentDirectory: URL? = nil
+    ) throws {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: executable)
         proc.arguments = arguments
+        if let currentDirectory {
+            proc.currentDirectoryURL = currentDirectory
+        }
+        proc.standardInput = FileHandle.nullDevice
+        proc.standardOutput = FileHandle.nullDevice
 
         let stderrPipe = Pipe()
         proc.standardError = stderrPipe
-        proc.standardOutput = Pipe()
+
+        final class TailBox: @unchecked Sendable {
+            private let limit = 8192
+            var data = Data()
+            func append(_ chunk: Data) {
+                data.append(chunk)
+                if data.count > limit {
+                    data.removeFirst(data.count - limit)
+                }
+            }
+        }
+
+        let tail = TailBox()
+        let group = DispatchGroup()
+        group.enter()
+        let readHandle = stderrPipe.fileHandleForReading
+        DispatchQueue.global(qos: .utility).async {
+            defer { group.leave() }
+            while true {
+                let chunk = readHandle.availableData
+                if chunk.isEmpty { break }
+                tail.append(chunk)
+            }
+        }
 
         try proc.run()
         proc.waitUntilExit()
+        group.wait()
 
         if proc.terminationStatus != 0 {
-            let errData = stderrPipe.fileHandleForReading.readDataToEndOfFile()
-            let errText = String(data: errData, encoding: .utf8)?
+            let errText = String(data: tail.data, encoding: .utf8)?
                 .trimmingCharacters(in: .whitespacesAndNewlines) ?? "Process exited with code \(proc.terminationStatus)"
-            let tail = String(errText.suffix(240))
-            throw ConversionError.processFailed(tail)
+            throw ConversionError.processFailed(String(errText.suffix(240)))
         }
     }
 }
