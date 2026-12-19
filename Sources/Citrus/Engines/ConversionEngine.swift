@@ -152,6 +152,14 @@ enum ConversionEngine {
 
     // MARK: - Images
 
+    private static let supportedDestinationUTIs: Set<String> = {
+        Set((CGImageDestinationCopyTypeIdentifiers() as? [String]) ?? [])
+    }()
+
+    static func supportsImageIODestination(_ uti: String) -> Bool {
+        supportedDestinationUTIs.contains(uti)
+    }
+
     private static func convertImage(
         source: URL,
         sourceFormat: FileFormat,
@@ -161,70 +169,61 @@ enum ConversionEngine {
     ) throws -> URL {
         let dest = uniqueOutputURL(for: source, newExtension: target.fileExtension)
 
-        // Use ffmpeg for WebP, AVIF, or SVG inputs/outputs for maximum reliability.
-        if sourceFormat == .webp || sourceFormat == .avif || sourceFormat == .svg
-            || target == .webp || target == .avif || target == .gif {
-            if let ffmpeg = ToolLocator.ffmpeg {
-                var args = ["-nostdin", "-loglevel", "error", "-y", "-i", source.path]
-                if target == .webp {
-                    args += ["-q:v", "\(Int(jpegQuality * 100))"]
-                } else if target == .avif {
-                    args += ["-crf", "\(Int((1.0 - jpegQuality) * 40 + 18))"]
-                } else if target == .jpg {
-                    args += ["-q:v", "2"]
-                }
-                if !preserveMetadata {
-                    args += ["-map_metadata", "-1"]
-                }
-                args.append(dest.path)
-                try runProcess(executable: ffmpeg, arguments: args)
+        let targetUTType: UTType?
+        switch target {
+        case .jpg: targetUTType = .jpeg
+        case .png: targetUTType = .png
+        case .heic: targetUTType = .heic
+        case .tiff: targetUTType = .tiff
+        case .gif: targetUTType = .gif
+        case .webp: targetUTType = .webP
+        case .avif: targetUTType = UTType("public.avif")
+        default: targetUTType = nil
+        }
+
+        // Prefer native ImageIO when source isn't SVG and destination UTI is supported.
+        if sourceFormat != .svg,
+           let utType = targetUTType,
+           supportedDestinationUTIs.contains(utType.identifier),
+           let imageSource = CGImageSourceCreateWithURL(source as CFURL, nil),
+           let cgImage = CGImageSourceCreateImageAtIndex(imageSource, 0, nil),
+           let destination = CGImageDestinationCreateWithURL(dest as CFURL, utType.identifier as CFString, 1, nil) {
+            var props: [CFString: Any] = [:]
+            if preserveMetadata, let meta = CGImageSourceCopyPropertiesAtIndex(imageSource, 0, nil) as? [CFString: Any] {
+                props = meta
+            }
+            if target == .jpg || target == .heic || target == .webp || target == .avif {
+                props[kCGImageDestinationLossyCompressionQuality] = jpegQuality
+            }
+            CGImageDestinationAddImage(destination, cgImage, props as CFDictionary)
+            if CGImageDestinationFinalize(destination) {
                 return dest
             }
+            try? FileManager.default.removeItem(at: dest)
         }
 
-        // Native ImageIO path for JPG, PNG, HEIC, TIFF, GIF (and WebP/AVIF when supported)
-        guard let imageSource = CGImageSourceCreateWithURL(source as CFURL, nil),
-              let cgImage = CGImageSourceCreateImageAtIndex(imageSource, 0, nil) else {
-            throw ConversionError.ioFailed("Failed to decode image \(source.lastPathComponent)")
-        }
-
-        let utType: UTType
-        switch target {
-        case .jpg: utType = .jpeg
-        case .png: utType = .png
-        case .heic: utType = .heic
-        case .tiff: utType = .tiff
-        case .gif: utType = .gif
-        case .webp: utType = .webP
-        case .avif:
-            guard let avifType = UTType("public.avif") else {
-                throw ConversionError.missingTool("ffmpeg (required for AVIF encoding)")
+        // Fallback to ffmpeg (SVG inputs, WebP encoding, or ImageIO decode/encode failure).
+        guard let ffmpeg = ToolLocator.ffmpeg else {
+            if let utType = targetUTType, !supportedDestinationUTIs.contains(utType.identifier) {
+                throw ConversionError.missingTool("ffmpeg (required for \(target.label) encoding)")
             }
-            utType = avifType
-        default:
-            throw ConversionError.unsupported("ImageIO target \(target.label)")
+            throw ConversionError.ioFailed("Failed to convert image \(source.lastPathComponent)")
         }
 
-        let supported = (CGImageDestinationCopyTypeIdentifiers() as? [String]) ?? []
-        guard supported.contains(utType.identifier) else {
-            throw ConversionError.missingTool("ffmpeg (required for \(target.label) encoding)")
+        var args = ["-nostdin", "-loglevel", "error", "-y", "-i", source.path]
+        if target == .webp {
+            args += ["-q:v", "\(Int((jpegQuality * 100).rounded()))"]
+        } else if target == .avif {
+            args += ["-crf", "\(Int((1.0 - jpegQuality) * 40 + 18))", "-still-picture", "1", "-cpu-used", "4"]
+        } else if target == .jpg {
+            let qv = max(2, min(31, Int(((1.0 - jpegQuality) * 29.0 + 2.0).rounded())))
+            args += ["-q:v", "\(qv)"]
         }
-
-        guard let destination = CGImageDestinationCreateWithURL(dest as CFURL, utType.identifier as CFString, 1, nil) else {
-            throw ConversionError.ioFailed("Failed to create image destination for \(target.label)")
+        if !preserveMetadata {
+            args += ["-map_metadata", "-1"]
         }
-
-        var props: [CFString: Any] = [:]
-        if preserveMetadata, let meta = CGImageSourceCopyPropertiesAtIndex(imageSource, 0, nil) as? [CFString: Any] {
-            props = meta
-        }
-        if target == .jpg || target == .heic || target == .webp || target == .avif {
-            props[kCGImageDestinationLossyCompressionQuality] = jpegQuality
-        }
-        CGImageDestinationAddImage(destination, cgImage, props as CFDictionary)
-        guard CGImageDestinationFinalize(destination) else {
-            throw ConversionError.ioFailed("Failed to write \(dest.lastPathComponent)")
-        }
+        args.append(dest.path)
+        try runProcess(executable: ffmpeg, arguments: args)
         return dest
     }
 
@@ -325,52 +324,187 @@ enum ConversionEngine {
 
     // MARK: - Video & Audio (FFmpeg)
 
+    struct FFmpegCapabilities: Sendable {
+        let hasH264VT: Bool
+        let hasHEVCVT: Bool
+        let hasAACAT: Bool
+    }
+
+    static let ffmpegCapabilities: FFmpegCapabilities = {
+        guard let ffmpeg = ToolLocator.ffmpeg else {
+            return FFmpegCapabilities(hasH264VT: false, hasHEVCVT: false, hasAACAT: false)
+        }
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: ffmpeg)
+        proc.arguments = ["-hide_banner", "-encoders"]
+        proc.standardInput = FileHandle.nullDevice
+        proc.standardError = FileHandle.nullDevice
+        let out = Pipe()
+        proc.standardOutput = out
+        guard (try? proc.run()) != nil else {
+            return FFmpegCapabilities(hasH264VT: false, hasHEVCVT: false, hasAACAT: false)
+        }
+        let data = out.fileHandleForReading.readDataToEndOfFile()
+        proc.waitUntilExit()
+        let text = String(data: data, encoding: .utf8) ?? ""
+        return FFmpegCapabilities(
+            hasH264VT: text.contains("h264_videotoolbox"),
+            hasHEVCVT: text.contains("hevc_videotoolbox"),
+            hasAACAT: text.contains("aac_at")
+        )
+    }()
+
+    private static func canRemuxContainer(source: URL, target: FileFormat) -> (ok: Bool, needsHVC1Tag: Bool) {
+        let srcExt = source.pathExtension.lowercased()
+        guard (srcExt == "mp4" || srcExt == "mov" || srcExt == "m4v"),
+              (target == .mp4 || target == .mov),
+              let ffprobe = ToolLocator.ffprobe else {
+            return (false, false)
+        }
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: ffprobe)
+        proc.arguments = [
+            "-v", "error", "-show_entries", "stream=codec_type,codec_name,codec_tag_string",
+            "-of", "json", source.path
+        ]
+        proc.standardInput = FileHandle.nullDevice
+        proc.standardError = FileHandle.nullDevice
+        let out = Pipe()
+        proc.standardOutput = out
+        guard (try? proc.run()) != nil else { return (false, false) }
+        let data = out.fileHandleForReading.readDataToEndOfFile()
+        proc.waitUntilExit()
+        guard proc.terminationStatus == 0,
+              let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let streams = root["streams"] as? [[String: Any]], !streams.isEmpty else {
+            return (false, false)
+        }
+
+        var needsHVC1 = false
+        for s in streams {
+            let type = (s["codec_type"] as? String) ?? ""
+            let name = ((s["codec_name"] as? String) ?? "").lowercased()
+            let tag = ((s["codec_tag_string"] as? String) ?? "").lowercased()
+            if type == "video" {
+                if name == "h264" {
+                    continue
+                } else if name == "hevc" {
+                    if tag != "hvc1" { needsHVC1 = true }
+                    continue
+                } else {
+                    return (false, false)
+                }
+            } else if type == "audio" {
+                if name == "aac" { continue }
+                return (false, false)
+            }
+        }
+        return (true, needsHVC1)
+    }
+
     private static func convertMediaWithFFmpeg(source: URL, to target: FileFormat) throws -> URL {
+        // Unify GIF export through ToolsEngine's adaptive palette pipeline.
+        if target == .gif {
+            return try ToolsEngine.videoToGIF(source: source)
+        }
+
         guard let ffmpeg = ToolLocator.ffmpeg else {
             throw ConversionError.missingTool("ffmpeg (expected at /opt/homebrew/bin/ffmpeg)")
         }
         let dest = uniqueOutputURL(for: source, newExtension: target.fileExtension)
-        var args = ["-nostdin", "-loglevel", "error", "-y", "-i", source.path]
+        let caps = ffmpegCapabilities
+        let aacCodec = caps.hasAACAT ? "aac_at" : "aac"
 
-        switch target {
-        case .gif:
-            args += ["-vf", "fps=12,scale=640:-1:flags=lanczos", "-loop", "0"]
-        case .mp3:
-            args += ["-vn", "-codec:a", "libmp3lame", "-qscale:a", "2"]
-        case .m4a:
-            args += ["-vn", "-codec:a", "aac", "-b:a", "192k"]
-        case .wav:
-            args += ["-vn", "-codec:a", "pcm_s16le"]
-        case .flac:
-            args += ["-vn", "-codec:a", "flac"]
-        case .ogg:
-            args += ["-vn", "-codec:a", "libvorbis", "-q:a", "5"]
-        case .opus:
-            args += ["-vn", "-codec:a", "libopus", "-b:a", "128k"]
-        case .mp4:
-            args += ["-c:v", "libx264", "-crf", "22", "-preset", "medium", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart"]
-        case .mov:
-            args += ["-c:v", "libx264", "-crf", "20", "-c:a", "aac"]
-        case .webm:
-            args += ["-c:v", "libvpx-vp9", "-crf", "30", "-b:v", "0", "-c:a", "libopus"]
-        case .mkv:
-            args += ["-c", "copy"]
-        default:
-            break
+        // Fast lossless remux when MP4 <-> MOV already uses H.264/HEVC + AAC.
+        if target == .mp4 || target == .mov {
+            let remux = canRemuxContainer(source: source, target: target)
+            if remux.ok {
+                var copyArgs = ["-nostdin", "-loglevel", "error", "-y", "-i", source.path, "-c", "copy"]
+                if remux.needsHVC1Tag {
+                    copyArgs += ["-tag:v", "hvc1"]
+                }
+                copyArgs += ["-movflags", "+faststart", dest.path]
+                try runProcess(executable: ffmpeg, arguments: copyArgs)
+                return dest
+            }
         }
 
-        args.append(dest.path)
         let duration = ToolsEngine.probeDurationSeconds(source: source)
         let fileProgress = FinderFileProgress(fileURL: dest)
         fileProgress.publish()
         defer { fileProgress.finish() }
 
-        try runFFmpegWithProgress(
-            executable: ffmpeg,
-            arguments: args,
-            durationSeconds: duration,
-            onProgress: { fileProgress.update(fraction: $0) }
-        )
+        let primaryArgs: [String]
+        var fallbackArgs: [String]? = nil
+
+        switch target {
+        case .mp3:
+            primaryArgs = ["-nostdin", "-loglevel", "error", "-y", "-i", source.path, "-vn", "-codec:a", "libmp3lame", "-qscale:a", "2", dest.path]
+        case .m4a:
+            primaryArgs = ["-nostdin", "-loglevel", "error", "-y", "-i", source.path, "-vn", "-codec:a", aacCodec, "-b:a", "192k", dest.path]
+        case .wav:
+            primaryArgs = ["-nostdin", "-loglevel", "error", "-y", "-i", source.path, "-vn", "-codec:a", "pcm_s16le", dest.path]
+        case .flac:
+            primaryArgs = ["-nostdin", "-loglevel", "error", "-y", "-i", source.path, "-vn", "-codec:a", "flac", dest.path]
+        case .ogg:
+            primaryArgs = ["-nostdin", "-loglevel", "error", "-y", "-i", source.path, "-vn", "-codec:a", "libvorbis", "-q:a", "5", dest.path]
+        case .opus:
+            primaryArgs = ["-nostdin", "-loglevel", "error", "-y", "-i", source.path, "-vn", "-codec:a", "libopus", "-b:a", "128k", dest.path]
+        case .mp4:
+            let swArgs = ["-nostdin", "-loglevel", "error", "-y", "-i", source.path,
+                          "-c:v", "libx264", "-crf", "22", "-preset", "medium", "-pix_fmt", "yuv420p",
+                          "-c:a", aacCodec, "-b:a", "160k", "-movflags", "+faststart", dest.path]
+            if caps.hasH264VT {
+                primaryArgs = ["-nostdin", "-loglevel", "error", "-y", "-hwaccel", "videotoolbox", "-i", source.path,
+                               "-c:v", "h264_videotoolbox", "-q:v", "62", "-allow_sw", "1", "-profile:v", "high", "-pix_fmt", "yuv420p",
+                               "-c:a", aacCodec, "-b:a", "160k", "-movflags", "+faststart", dest.path]
+                fallbackArgs = swArgs
+            } else {
+                primaryArgs = swArgs
+            }
+        case .mov:
+            let swArgs = ["-nostdin", "-loglevel", "error", "-y", "-i", source.path,
+                          "-c:v", "libx264", "-crf", "20", "-preset", "medium", "-pix_fmt", "yuv420p",
+                          "-c:a", aacCodec, "-b:a", "192k", "-movflags", "+faststart", dest.path]
+            if caps.hasH264VT {
+                primaryArgs = ["-nostdin", "-loglevel", "error", "-y", "-hwaccel", "videotoolbox", "-i", source.path,
+                               "-c:v", "h264_videotoolbox", "-q:v", "68", "-allow_sw", "1", "-profile:v", "high", "-pix_fmt", "yuv420p",
+                               "-c:a", aacCodec, "-b:a", "192k", "-movflags", "+faststart", dest.path]
+                fallbackArgs = swArgs
+            } else {
+                primaryArgs = swArgs
+            }
+        case .webm:
+            primaryArgs = ["-nostdin", "-loglevel", "error", "-y", "-hwaccel", "videotoolbox", "-i", source.path,
+                           "-c:v", "libvpx-vp9", "-crf", "30", "-b:v", "0", "-row-mt", "1", "-deadline", "good", "-cpu-used", "4",
+                           "-c:a", "libopus", dest.path]
+        case .mkv:
+            primaryArgs = ["-nostdin", "-loglevel", "error", "-y", "-i", source.path, "-c", "copy", dest.path]
+        default:
+            primaryArgs = ["-nostdin", "-loglevel", "error", "-y", "-i", source.path, dest.path]
+        }
+
+        do {
+            try runFFmpegWithProgress(
+                executable: ffmpeg,
+                arguments: primaryArgs,
+                durationSeconds: duration,
+                onProgress: { fileProgress.update(fraction: $0) }
+            )
+        } catch {
+            if let fallbackArgs {
+                DebugLog.write("VideoToolbox failed for \(target.label), falling back to libx264: \(error.localizedDescription)")
+                try? FileManager.default.removeItem(at: dest)
+                try runFFmpegWithProgress(
+                    executable: ffmpeg,
+                    arguments: fallbackArgs,
+                    durationSeconds: duration,
+                    onProgress: { fileProgress.update(fraction: $0) }
+                )
+            } else {
+                throw error
+            }
+        }
         return dest
     }
 

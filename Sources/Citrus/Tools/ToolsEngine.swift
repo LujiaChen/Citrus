@@ -73,6 +73,15 @@ enum ToolsEngine {
         let utType = utType(for: targetFormat) ?? .jpeg
         let dest = uniqueOutputURL(for: source, suffix: "_compressed", newExtension: targetFormat.fileExtension)
 
+        if !ConversionEngine.supportsImageIODestination(utType.identifier) {
+            guard let ffmpeg = ToolLocator.ffmpeg else {
+                throw ConversionError.missingTool("ffmpeg (required for \(targetFormat.label) compression)")
+            }
+            let args = ["-nostdin", "-loglevel", "error", "-y", "-i", source.path, "-q:v", "62", dest.path]
+            try ConversionEngine.runProcess(executable: ffmpeg, arguments: args)
+            return dest
+        }
+
         let props: [CFString: Any]
         if targetFormat == .jpg || targetFormat == .heic || targetFormat == .avif || targetFormat == .webp {
             props = [kCGImageDestinationLossyCompressionQuality: 0.62]
@@ -174,21 +183,47 @@ enum ToolsEngine {
             throw ConversionError.missingTool("ffmpeg (brew install ffmpeg)")
         }
         let dest = uniqueOutputURL(for: source, suffix: "_compressed", newExtension: "mp4")
-        let args = [
-            "-nostdin", "-loglevel", "error", "-y", "-i", source.path,
-            "-c:v", "libx264", "-crf", "28", "-preset", "medium",
-            "-c:a", "aac", "-b:a", "128k",
-            "-movflags", "+faststart",
-            dest.path
-        ]
+        let caps = ConversionEngine.ffmpegCapabilities
+        let aacCodec = caps.hasAACAT ? "aac_at" : "aac"
+
         let duration = probeDurationSeconds(source: source)
         let fileProgress = FinderFileProgress(fileURL: dest)
         fileProgress.publish()
         defer { fileProgress.finish() }
 
+        let swArgs = [
+            "-nostdin", "-loglevel", "error", "-y", "-i", source.path,
+            "-c:v", "libx264", "-crf", "28", "-preset", "medium", "-pix_fmt", "yuv420p",
+            "-c:a", aacCodec, "-b:a", "128k",
+            "-movflags", "+faststart",
+            dest.path
+        ]
+
+        if caps.hasHEVCVT {
+            let hwArgs = [
+                "-nostdin", "-loglevel", "error", "-y", "-hwaccel", "videotoolbox", "-i", source.path,
+                "-c:v", "hevc_videotoolbox", "-q:v", "52", "-tag:v", "hvc1", "-allow_sw", "1",
+                "-c:a", aacCodec, "-b:a", "128k",
+                "-movflags", "+faststart",
+                dest.path
+            ]
+            do {
+                try ConversionEngine.runFFmpegWithProgress(
+                    executable: ffmpeg,
+                    arguments: hwArgs,
+                    durationSeconds: duration,
+                    onProgress: { fileProgress.update(fraction: $0) }
+                )
+                return dest
+            } catch {
+                DebugLog.write("hevc_videotoolbox compress failed, falling back to libx264: \(error.localizedDescription)")
+                try? FileManager.default.removeItem(at: dest)
+            }
+        }
+
         try ConversionEngine.runFFmpegWithProgress(
             executable: ffmpeg,
-            arguments: args,
+            arguments: swArgs,
             durationSeconds: duration,
             onProgress: { fileProgress.update(fraction: $0) }
         )
@@ -200,9 +235,10 @@ enum ToolsEngine {
             throw ConversionError.missingTool("ffmpeg (brew install ffmpeg)")
         }
         let dest = uniqueOutputURL(for: source, suffix: "_compressed", newExtension: "m4a")
+        let aacCodec = ConversionEngine.ffmpegCapabilities.hasAACAT ? "aac_at" : "aac"
         let args = [
             "-nostdin", "-loglevel", "error", "-y", "-i", source.path,
-            "-vn", "-c:a", "aac", "-b:a", "96k",
+            "-vn", "-c:a", aacCodec, "-b:a", "96k",
             dest.path
         ]
         let duration = probeDurationSeconds(source: source)
@@ -226,6 +262,25 @@ enum ToolsEngine {
             throw ConversionError.missingTool("ffmpeg (brew install ffmpeg)")
         }
         let dest = uniqueOutputURL(for: source, suffix: "", newExtension: "gif")
+        let duration = probeDurationSeconds(source: source)
+
+        let fileProgress = FinderFileProgress(fileURL: dest)
+        fileProgress.publish()
+        defer { fileProgress.finish() }
+
+        // Adaptive single-pass in-memory palette for short clips (<= 20s) to avoid double decode & temp PNG.
+        if let duration, duration > 0, duration <= 20.0 {
+            let filterComplex = "[0:v]fps=12,scale=540:-1:flags=lanczos,split[s0][s1];[s0]palettegen=stats_mode=diff[p];[s1][p]paletteuse=dither=bayer:bayer_scale=5"
+            try ConversionEngine.runFFmpegWithProgress(
+                executable: ffmpeg,
+                arguments: ["-nostdin", "-loglevel", "error", "-y", "-hwaccel", "videotoolbox", "-i", source.path, "-filter_complex", filterComplex, "-loop", "0", dest.path],
+                durationSeconds: duration,
+                onProgress: { fileProgress.update(fraction: $0) }
+            )
+            return dest
+        }
+
+        // Long or unknown-duration clips: two-pass with hardware decode to cap memory usage.
         let paletteURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("citrus_palette_\(UUID().uuidString).png")
         defer { try? FileManager.default.removeItem(at: paletteURL) }
@@ -233,23 +288,46 @@ enum ToolsEngine {
         let filter = "fps=12,scale=540:-1:flags=lanczos"
         try ConversionEngine.runProcess(
             executable: ffmpeg,
-            arguments: ["-nostdin", "-loglevel", "error", "-y", "-i", source.path, "-vf", "\(filter),palettegen=stats_mode=diff", paletteURL.path]
+            arguments: ["-nostdin", "-loglevel", "error", "-y", "-hwaccel", "videotoolbox", "-i", source.path, "-vf", "\(filter),palettegen=stats_mode=diff", paletteURL.path]
         )
-        try ConversionEngine.runProcess(
+        try ConversionEngine.runFFmpegWithProgress(
             executable: ffmpeg,
-            arguments: ["-nostdin", "-loglevel", "error", "-y", "-i", source.path, "-i", paletteURL.path, "-lavfi", "\(filter) [x]; [x][1:v] paletteuse=dither=bayer:bayer_scale=5", "-loop", "0", dest.path]
+            arguments: ["-nostdin", "-loglevel", "error", "-y", "-hwaccel", "videotoolbox", "-i", source.path, "-i", paletteURL.path, "-lavfi", "\(filter) [x]; [x][1:v] paletteuse=dither=bayer:bayer_scale=5", "-loop", "0", dest.path],
+            durationSeconds: duration,
+            onProgress: { fileProgress.update(fraction: $0) }
         )
         return dest
     }
 
     static func videoSnapshot(source: URL) async throws -> URL {
         let dest = uniqueOutputURL(for: source, suffix: "_snapshot", newExtension: "png")
+        let ext = source.pathExtension.lowercased()
+        let isAppleNative = (ext == "mp4" || ext == "mov" || ext == "m4v")
+
+        // Prefer zero-subprocess AVAssetImageGenerator for native Apple containers.
+        if isAppleNative {
+            let asset = AVURLAsset(url: source)
+            var time = CMTime(seconds: 0.5, preferredTimescale: 600)
+            if let cmDur = try? await asset.load(.duration) {
+                let sec = CMTimeGetSeconds(cmDur)
+                if sec.isFinite && sec > 0 {
+                    let ts = min(max(sec * 0.25, 0.2), max(sec - 0.1, 0.2))
+                    time = CMTime(seconds: ts, preferredTimescale: 600)
+                }
+            }
+            let generator = AVAssetImageGenerator(asset: asset)
+            generator.appliesPreferredTrackTransform = true
+            if let cgImage = try? await generator.image(at: time).image,
+               let destination = CGImageDestinationCreateWithURL(dest as CFURL, UTType.png.identifier as CFString, 1, nil) {
+                CGImageDestinationAddImage(destination, cgImage, nil)
+                if CGImageDestinationFinalize(destination) {
+                    return dest
+                }
+            }
+        }
 
         if let ffmpeg = ToolLocator.ffmpeg {
-            let avDur: Double? = {
-                nil
-            }()
-            var dur = avDur
+            var dur: Double? = nil
             if let cmDur = try? await AVURLAsset(url: source).load(.duration) {
                 let sec = CMTimeGetSeconds(cmDur)
                 if sec.isFinite && sec > 0 { dur = sec }
