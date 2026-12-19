@@ -189,38 +189,15 @@ struct SettingsView: View {
                         Text("Float Behaviour")
                             .font(.system(size: 12.5))
                         Spacer()
-                        Menu {
+                        Picker("", selection: $settings.floatBehavior) {
                             ForEach(FloatBehavior.allCases) { b in
-                                Button {
-                                    settings.floatBehavior = b
-                                } label: {
-                                    HStack {
-                                        Text(b.rawValue)
-                                        if settings.floatBehavior == b {
-                                            Image(systemName: "checkmark")
-                                        }
-                                    }
-                                }
+                                Text(b.rawValue).tag(b)
                             }
-                        } label: {
-                            HStack(spacing: 6) {
-                                Text(settings.floatBehavior.rawValue)
-                                    .font(.system(size: 12, weight: .medium))
-                                    .foregroundStyle(accent)
-                                    .lineLimit(1)
-                                Spacer(minLength: 4)
-                                Image(systemName: "chevron.up.chevron.down")
-                                    .font(.system(size: 9.5, weight: .semibold))
-                                    .foregroundStyle(accent)
-                            }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4.5)
-                            .frame(width: 190)
-                            .background(accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                         }
-                        .menuStyle(.borderlessButton)
-                        .menuIndicator(.hidden)
-                        .fixedSize()
+                        .labelsHidden()
+                        .controlSize(.small)
+                        .tint(accent)
+                        .frame(width: 190)
                     }
                     HStack {
                         Text("Terminal app")
@@ -288,37 +265,15 @@ struct SettingsView: View {
             Text(title)
                 .font(.system(size: 12.5))
             Spacer()
-            Menu {
+            Picker("", selection: selection) {
                 ForEach(ModifierChoice.allCases) { choice in
-                    Button {
-                        selection.wrappedValue = choice
-                    } label: {
-                        HStack {
-                            Text(choice.symbol)
-                            if selection.wrappedValue == choice {
-                                Image(systemName: "checkmark")
-                            }
-                        }
-                    }
+                    Text(choice.symbol).tag(choice)
                 }
-            } label: {
-                HStack(spacing: 6) {
-                    Text(selection.wrappedValue.symbol)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(accent)
-                    Spacer(minLength: 4)
-                    Image(systemName: "chevron.up.chevron.down")
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(accent)
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4.5)
-                .frame(width: 145)
-                .background(accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
             }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
+            .labelsHidden()
+            .controlSize(.small)
+            .tint(accent)
+            .frame(width: 145)
         }
     }
 
