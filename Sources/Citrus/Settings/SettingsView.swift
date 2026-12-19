@@ -43,9 +43,64 @@ private struct CitrusCheckboxToggleStyle: ToggleStyle {
     }
 }
 
+private struct SettingsTabSlider: View {
+    @Binding var selectedTab: SettingsTab
+    var namespace: Namespace.ID
+
+    private let tabs = SettingsTab.allCases
+
+    var body: some View {
+        GeometryReader { geo in
+            let segW = max(1, (geo.size.width - 6) / CGFloat(tabs.count))
+            let idx = tabs.firstIndex(of: selectedTab) ?? 0
+
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(Color.primary.opacity(0.075))
+
+                Capsule()
+                    .fill(Color(nsColor: .controlBackgroundColor))
+                    .shadow(color: .black.opacity(0.11), radius: 3, y: 1)
+                    .frame(width: segW, height: geo.size.height - 6)
+                    .offset(x: 3 + CGFloat(idx) * segW)
+                    .matchedGeometryEffect(id: "settingsTabSliderThumb", in: namespace)
+
+                HStack(spacing: 0) {
+                    ForEach(tabs) { tab in
+                        let active = selectedTab == tab
+                        Text(tab.rawValue)
+                            .font(.system(size: 12.5, weight: active ? .semibold : .medium))
+                            .foregroundStyle(active ? Color.primary : Color.primary.opacity(0.72))
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .contentShape(Capsule())
+                    }
+                }
+                .padding(.horizontal, 3)
+            }
+            .contentShape(Capsule())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        let clampedX = min(max(value.location.x - 3, 0), geo.size.width - 7)
+                        let newIdx = min(max(Int(clampedX / segW), 0), tabs.count - 1)
+                        let target = tabs[newIdx]
+                        if target != selectedTab {
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                                selectedTab = target
+                            }
+                        }
+                    }
+            )
+            .focusEffectDisabled()
+        }
+        .frame(height: 32)
+    }
+}
+
 struct SettingsView: View {
     @ObservedObject var settings = AppSettings.shared
     @StateObject private var ui = SettingsUIState()
+    @Namespace private var tabNamespace
 
     private let accent = Color(red: 1.0, green: 0.36, blue: 0.0)
     private let cardFill = Color.primary.opacity(0.05)
@@ -53,17 +108,11 @@ struct SettingsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Native macOS segmented picker so Tahoe renders the Liquid Glass sliding thumb,
-            // stretched full-width right below the titlebar with zero custom focus border.
-            Picker("", selection: $ui.selectedTab) {
-                ForEach(SettingsTab.allCases) { tab in
-                    Text(tab.rawValue).tag(tab)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .controlSize(.large)
-            .focusEffectDisabled()
+            // Sliding Liquid Glass tab bar (click or drag across tabs, zero focus border)
+            SettingsTabSlider(
+                selectedTab: $ui.selectedTab,
+                namespace: tabNamespace
+            )
             .padding(.horizontal, 18)
             .padding(.top, 10)
             .padding(.bottom, 8)
