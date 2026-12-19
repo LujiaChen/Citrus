@@ -127,6 +127,10 @@ final class DragMonitor {
         }
     }
 
+    func completeDropFromWheel() {
+        finishDragIfActive(reason: "wheelDrop")
+    }
+
     private func finishDragIfActive(reason: String) {
         stopTrackingTimer()
         if RadialWheelPanel.shared.isVisible {

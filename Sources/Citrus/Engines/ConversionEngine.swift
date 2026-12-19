@@ -32,6 +32,9 @@ enum ConversionEngine {
         jpegQuality: Double = 0.85,
         preserveMetadata: Bool = true
     ) throws -> ConversionResult {
+        guard FileManager.default.fileExists(atPath: source.path) else {
+            throw ConversionError.ioFailed("File not found (it may have been moved, renamed, or deleted): \(source.lastPathComponent)")
+        }
         guard let sourceFormat = FileFormat.detect(from: source) else {
             throw ConversionError.unsupported(source.pathExtension)
         }

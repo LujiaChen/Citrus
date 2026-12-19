@@ -1,12 +1,78 @@
 import AppKit
 import SwiftUI
 
+private final class WheelDropInterceptView: NSView {
+    var onDragMove: ((NSPoint) -> Void)?
+    var onDropComplete: (() -> Void)?
+    var wheelDiameter: CGFloat = 236
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        registerForDraggedTypes([.fileURL])
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        registerForDraggedTypes([.fileURL])
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        // Near-invisible alpha fill inside the wheel circle so macOS WindowServer
+        // routes drag motion & drop events here instead of passing through to Finder.
+        let r = wheelDiameter * 0.56
+        let center = NSPoint(x: bounds.midX, y: bounds.midY)
+        let circle = NSBezierPath(ovalIn: NSRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2))
+        NSColor(white: 0.0, alpha: 0.004).setFill()
+        circle.fill()
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let local = convert(point, from: superview)
+        let r = wheelDiameter * 0.56
+        let dx = local.x - bounds.midX
+        let dy = local.y - bounds.midY
+        return hypot(dx, dy) <= r ? self : nil
+    }
+
+    private func preferredOp(for sender: NSDraggingInfo) -> NSDragOperation {
+        let mask = sender.draggingSourceOperationMask
+        if mask.contains(.generic) { return .generic }
+        if mask.contains(.copy) { return .copy }
+        return .move
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        onDragMove?(NSEvent.mouseLocation)
+        return preferredOp(for: sender)
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        onDragMove?(NSEvent.mouseLocation)
+        return preferredOp(for: sender)
+    }
+
+    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        true
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        onDropComplete?()
+        return true
+    }
+
+    override func wantsPeriodicDraggingUpdates() -> Bool {
+        false
+    }
+}
+
 @MainActor
 final class RadialWheelPanel {
     static let shared = RadialWheelPanel()
 
     private let state = RadialWheelState()
     private var panel: NSPanel?
+    private var interceptView: WheelDropInterceptView?
     private(set) var isVisible: Bool = false
     private var centerPoint: NSPoint = .zero
 
@@ -50,15 +116,35 @@ final class RadialWheelPanel {
             p.isOpaque = false
             p.backgroundColor = .clear
             p.hasShadow = false
-            p.ignoresMouseEvents = true
+            // Intercept drag/drop events inside the wheel circle so Finder underneath
+            // stops highlighting folders, spring-loading, or moving the dragged file.
+            p.ignoresMouseEvents = false
             // Stay ABOVE normal Finder windows, but BELOW macOS's system drag preview window
             // so the dragged file thumbnail always floats cleanly ON TOP of the wheel!
             p.level = .floating
             p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
-            p.contentView = NSHostingView(rootView: RadialWheelView(state: state))
+
+            let container = WheelDropInterceptView(frame: NSRect(origin: .zero, size: frame.size))
+            container.autoresizingMask = [.width, .height]
+            container.onDragMove = { [weak self] loc in
+                self?.updatePointer(loc)
+            }
+            container.onDropComplete = {
+                DragMonitor.shared.completeDropFromWheel()
+            }
+
+            let hosting = NSHostingView(rootView: RadialWheelView(state: state))
+            hosting.frame = container.bounds
+            hosting.autoresizingMask = [.width, .height]
+            container.addSubview(hosting)
+
+            p.contentView = container
+            self.interceptView = container
             self.panel = p
         }
 
+        interceptView?.wheelDiameter = size
+        interceptView?.needsDisplay = true
         panel?.setFrame(frame, display: true)
         panel?.orderFrontRegardless()
         isVisible = true
