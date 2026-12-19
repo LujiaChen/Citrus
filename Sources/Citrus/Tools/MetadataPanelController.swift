@@ -32,7 +32,7 @@ final class MetadataPanelController: NSObject, NSWindowDelegate {
                 onClose: { [weak self] in self?.window?.close() }
             )
             let w = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 400, height: 380),
+                contentRect: NSRect(x: 0, y: 0, width: 420, height: 340),
                 styleMask: [.titled, .closable, .fullSizeContentView],
                 backing: .buffered,
                 defer: false
@@ -160,7 +160,7 @@ private struct MetadataInspectorView: View {
                                 Text(field.label)
                                     .font(.system(size: 12, weight: .medium))
                                     .foregroundStyle(.secondary)
-                                    .frame(width: 112, alignment: .leading)
+                                    .frame(width: 118, alignment: .leading)
                                 Text(field.value)
                                     .font(.system(size: 12))
                                     .foregroundStyle(field.isSensitive ? Color.orange : Color.primary)
@@ -171,7 +171,7 @@ private struct MetadataInspectorView: View {
                         }
                     }
                 }
-                .frame(maxHeight: 190)
+                .frame(minHeight: 110, maxHeight: .infinity)
 
                 if let msg = state.statusMessage {
                     Text(msg)
@@ -199,9 +199,19 @@ private struct MetadataInspectorView: View {
                     .tint(Color(red: 1.0, green: 0.42, blue: 0.16))
                     .disabled(state.isStripping)
                 }
+            } else {
+                Spacer()
+                HStack {
+                    Spacer()
+                    ProgressView()
+                        .controlSize(.small)
+                    Spacer()
+                }
+                Spacer()
             }
         }
-        .padding(18)
-        .frame(width: 400)
+        .padding(.top, 30)
+        .padding([.horizontal, .bottom], 18)
+        .frame(width: 420, height: 340)
     }
 }

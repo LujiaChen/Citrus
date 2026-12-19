@@ -181,7 +181,17 @@ enum ToolsEngine {
             "-movflags", "+faststart",
             dest.path
         ]
-        try ConversionEngine.runProcess(executable: ffmpeg, arguments: args)
+        let duration = probeDurationSeconds(source: source)
+        let fileProgress = FinderFileProgress(fileURL: dest)
+        fileProgress.publish()
+        defer { fileProgress.finish() }
+
+        try ConversionEngine.runFFmpegWithProgress(
+            executable: ffmpeg,
+            arguments: args,
+            durationSeconds: duration,
+            onProgress: { fileProgress.update(fraction: $0) }
+        )
         return dest
     }
 
@@ -195,7 +205,17 @@ enum ToolsEngine {
             "-vn", "-c:a", "aac", "-b:a", "96k",
             dest.path
         ]
-        try ConversionEngine.runProcess(executable: ffmpeg, arguments: args)
+        let duration = probeDurationSeconds(source: source)
+        let fileProgress = FinderFileProgress(fileURL: dest)
+        fileProgress.publish()
+        defer { fileProgress.finish() }
+
+        try ConversionEngine.runFFmpegWithProgress(
+            executable: ffmpeg,
+            arguments: args,
+            durationSeconds: duration,
+            onProgress: { fileProgress.update(fraction: $0) }
+        )
         return dest
     }
 
@@ -405,12 +425,44 @@ enum ToolsEngine {
                 hasSensitive = true
                 fields.append(MetadataField(label: "Creator", value: creator, isSensitive: true))
             }
-        } else if let fmt, (fmt.category == .video || fmt.category == .audio),
-                  let dur = probeDurationSeconds(source: url) {
-            let mins = Int(dur) / 60
-            let secs = Int(dur) % 60
-            summaryParts.append(String(format: "%d:%02d", mins, secs))
-            fields.append(MetadataField(label: "Duration", value: String(format: "%d:%02d", mins, secs), isSensitive: false))
+        } else if let fmt, (fmt.category == .video || fmt.category == .audio) {
+            let meta = probeMediaMetadata(source: url)
+            if let dur = meta.duration {
+                let mins = Int(dur) / 60
+                let secs = Int(dur) % 60
+                let durStr = String(format: "%d:%02d", mins, secs)
+                summaryParts.append(durStr)
+                fields.append(MetadataField(label: "Duration", value: durStr, isSensitive: false))
+            }
+
+            let tagMap: [(key: String, label: String, sensitive: Bool)] = [
+                ("creation_time", "Created", true),
+                ("com.apple.quicktime.creationdate", "Creation Date", true),
+                ("com.apple.quicktime.make", "Device Make", true),
+                ("com.apple.quicktime.model", "Device Model", true),
+                ("com.apple.quicktime.location.ISO6709", "GPS Location", true),
+                ("location", "Location", true),
+                ("location-eng", "Location", true),
+                ("com.apple.quicktime.software", "Software", true),
+                ("encoder", "Encoder", false),
+                ("artist", "Artist", true),
+                ("author", "Author", true),
+                ("copyright", "Copyright", true),
+                ("title", "Title", false),
+                ("comment", "Comment", true)
+            ]
+
+            let lowercasedTags = Dictionary(uniqueKeysWithValues: meta.tags.map { ($0.key.lowercased(), $0.value) })
+            var seenLabels = Set<String>()
+            for entry in tagMap {
+                if let val = lowercasedTags[entry.key.lowercased()]?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !val.isEmpty,
+                   !seenLabels.contains(entry.label) {
+                    seenLabels.insert(entry.label)
+                    if entry.sensitive { hasSensitive = true }
+                    fields.append(MetadataField(label: entry.label, value: val, isSensitive: entry.sensitive))
+                }
+            }
         }
 
         if let mod = attrs[.modificationDate] as? Date {
@@ -472,6 +524,16 @@ enum ToolsEngine {
             return dest
         }
 
+        // Lossless video/audio metadata strip via ffmpeg (-c copy -map_metadata -1).
+        if let fmt, (fmt.category == .video || fmt.category == .audio),
+           let ffmpeg = ToolLocator.ffmpeg {
+            try ConversionEngine.runProcess(
+                executable: ffmpeg,
+                arguments: ["-nostdin", "-loglevel", "error", "-y", "-i", source.path, "-map_metadata", "-1", "-c", "copy", dest.path]
+            )
+            return dest
+        }
+
         // Fallback to exiftool if installed.
         if let exiftool = ToolLocator.exiftool {
             try ConversionEngine.runProcess(executable: exiftool, arguments: ["-all=", "-o", dest.path, source.path])
@@ -483,7 +545,39 @@ enum ToolsEngine {
 
     // MARK: - Helpers
 
-    private static func probeDurationSeconds(source: URL) -> Double? {
+    private static func probeMediaMetadata(source: URL) -> (duration: Double?, tags: [String: String]) {
+        guard let ffprobe = ToolLocator.ffprobe else { return (nil, [:]) }
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: ffprobe)
+        proc.arguments = [
+            "-v", "error", "-show_entries", "format=duration:format_tags",
+            "-of", "json", source.path
+        ]
+        proc.standardInput = FileHandle.nullDevice
+        proc.standardError = FileHandle.nullDevice
+        let out = Pipe()
+        proc.standardOutput = out
+        guard (try? proc.run()) != nil else { return (nil, [:]) }
+        let data = out.fileHandleForReading.readDataToEndOfFile()
+        proc.waitUntilExit()
+        guard proc.terminationStatus == 0,
+              let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let format = root["format"] as? [String: Any] else {
+            return (nil, [:])
+        }
+        let duration = (format["duration"] as? String).flatMap { Double($0) }
+        var tags: [String: String] = [:]
+        if let rawTags = format["tags"] as? [String: Any] {
+            for (k, v) in rawTags {
+                if let s = v as? String {
+                    tags[k] = s
+                }
+            }
+        }
+        return (duration, tags)
+    }
+
+    static func probeDurationSeconds(source: URL) -> Double? {
         guard let ffprobe = ToolLocator.ffprobe else { return nil }
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: ffprobe)

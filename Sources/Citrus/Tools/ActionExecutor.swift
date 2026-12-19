@@ -54,6 +54,9 @@ enum ActionExecutor {
                         moved.append(target)
                     } catch {
                         DebugLog.write("Move failed: \(error.localizedDescription)")
+                        await MainActor.run {
+                            NativeNotifier.notifyError(title: "Move failed", message: error.localizedDescription)
+                        }
                         return
                     }
                 }
@@ -114,12 +117,10 @@ enum ActionExecutor {
                 [try await ToolsEngine.videoSnapshot(source: url)]
             }
         case .mergePDF:
-            ProgressHUD.shared.show(title: "Merging PDFs", subtitle: "\(urls.count) file\(urls.count == 1 ? "" : "s")", progress: 0.2)
             Task.detached(priority: .userInitiated) {
                 do {
                     let out = try ToolsEngine.mergePDFs(sources: urls)
                     await MainActor.run {
-                        ProgressHUD.shared.finish(title: "Merged PDF", subtitle: out.lastPathComponent)
                         Feedback.success()
                         if AppSettings.shared.revealInFinder {
                             NSWorkspace.shared.activateFileViewerSelecting([out])
@@ -128,7 +129,7 @@ enum ActionExecutor {
                 } catch {
                     DebugLog.write("MERGE failed: \(error.localizedDescription)")
                     await MainActor.run {
-                        ProgressHUD.shared.finish(title: "Merge failed", subtitle: error.localizedDescription, isError: true, autoHideAfter: 4.0)
+                        NativeNotifier.notifyError(title: "Merge failed", message: error.localizedDescription)
                     }
                 }
             }
@@ -144,23 +145,11 @@ enum ActionExecutor {
         label: String,
         work: @Sendable @escaping (URL) async throws -> [URL]
     ) {
-        let total = urls.count
         let revealInFinder = AppSettings.shared.revealInFinder
-        ProgressHUD.shared.show(
-            title: label.capitalized,
-            subtitle: total == 1 ? urls[0].lastPathComponent : "0 / \(total)",
-            progress: 0
-        )
         Task.detached(priority: .userInitiated) {
             var produced: [URL] = []
             var failures: [String] = []
-            for (index, url) in urls.enumerated() {
-                await MainActor.run {
-                    ProgressHUD.shared.update(
-                        subtitle: total == 1 ? url.lastPathComponent : "\(index + 1) / \(total): \(url.lastPathComponent)",
-                        progress: Double(index) / Double(total)
-                    )
-                }
+            for url in urls {
                 do {
                     produced.append(contentsOf: try await work(url))
                 } catch {
@@ -172,22 +161,16 @@ enum ActionExecutor {
             let finalFailures = failures
             await MainActor.run {
                 if finalFailures.isEmpty && !finalProduced.isEmpty {
-                    ProgressHUD.shared.finish(
-                        title: "\(label.capitalized) done",
-                        subtitle: finalProduced.count == 1 ? finalProduced[0].lastPathComponent : "\(finalProduced.count) files ready"
-                    )
                     Feedback.success()
                     if revealInFinder {
                         NSWorkspace.shared.activateFileViewerSelecting(finalProduced)
                     }
                 } else if !finalFailures.isEmpty {
-                    ProgressHUD.shared.finish(
-                        title: "\(label.capitalized) failed",
-                        subtitle: finalFailures.first ?? "Unknown error",
-                        isError: true,
-                        autoHideAfter: 4.0
-                    )
                     DebugLog.write("\(label) completed with errors: \(finalFailures.joined(separator: "; "))")
+                    NativeNotifier.notifyError(
+                        title: "\(label.capitalized) failed",
+                        message: finalFailures.first ?? "Unknown error"
+                    )
                 }
             }
         }

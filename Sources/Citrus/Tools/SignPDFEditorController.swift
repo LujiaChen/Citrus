@@ -86,12 +86,11 @@ final class SignPDFEditorController: NSObject, NSWindowDelegate {
         let revealInFinder = AppSettings.shared.revealInFinder
 
         window?.close()
-        ProgressHUD.shared.show(title: "Signing PDF", subtitle: url.lastPathComponent, progress: 0.2)
 
         Task.detached(priority: .userInitiated) {
             guard let doc = PDFDocument(url: url), doc.pageCount > 0 else {
                 await MainActor.run {
-                    ProgressHUD.shared.finish(title: "Sign failed", subtitle: "Could not open PDF", isError: true)
+                    NativeNotifier.notifyError(title: "Sign PDF failed", message: "Could not open \(url.lastPathComponent)")
                 }
                 return
             }
@@ -101,7 +100,7 @@ final class SignPDFEditorController: NSObject, NSWindowDelegate {
             var mediaBox = doc.page(at: 0)?.bounds(for: .mediaBox) ?? CGRect(x: 0, y: 0, width: 612, height: 792)
             guard let pdfCtx = CGContext(dest as CFURL, mediaBox: &mediaBox, nil) else {
                 await MainActor.run {
-                    ProgressHUD.shared.finish(title: "Sign failed", subtitle: "Could not create output PDF", isError: true)
+                    NativeNotifier.notifyError(title: "Sign PDF failed", message: "Could not create output PDF")
                 }
                 return
             }
@@ -148,7 +147,6 @@ final class SignPDFEditorController: NSObject, NSWindowDelegate {
             pdfCtx.closePDF()
 
             await MainActor.run {
-                ProgressHUD.shared.finish(title: "Signed PDF", subtitle: dest.lastPathComponent)
                 Feedback.success()
                 if revealInFinder {
                     NSWorkspace.shared.activateFileViewerSelecting([dest])

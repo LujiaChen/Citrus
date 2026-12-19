@@ -360,7 +360,17 @@ enum ConversionEngine {
         }
 
         args.append(dest.path)
-        try runProcess(executable: ffmpeg, arguments: args)
+        let duration = ToolsEngine.probeDurationSeconds(source: source)
+        let fileProgress = FinderFileProgress(fileURL: dest)
+        fileProgress.publish()
+        defer { fileProgress.finish() }
+
+        try runFFmpegWithProgress(
+            executable: ffmpeg,
+            arguments: args,
+            durationSeconds: duration,
+            onProgress: { fileProgress.update(fraction: $0) }
+        )
         return dest
     }
 
@@ -404,6 +414,91 @@ enum ConversionEngine {
     }
 
     // MARK: - Subprocess (Deadlock-safe stderr tail draining)
+
+    static func runFFmpegWithProgress(
+        executable: String,
+        arguments: [String],
+        durationSeconds: Double?,
+        onProgress: @escaping (Double) -> Void
+    ) throws {
+        guard let durationSeconds, durationSeconds > 0 else {
+            try runProcess(executable: executable, arguments: arguments)
+            onProgress(1.0)
+            return
+        }
+
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: executable)
+        var fullArgs = ["-progress", "pipe:1", "-nostats"]
+        fullArgs.append(contentsOf: arguments)
+        proc.arguments = fullArgs
+        proc.standardInput = FileHandle.nullDevice
+
+        let stdoutPipe = Pipe()
+        let stderrPipe = Pipe()
+        proc.standardOutput = stdoutPipe
+        proc.standardError = stderrPipe
+
+        final class TailBox: @unchecked Sendable {
+            private let limit = 8192
+            var data = Data()
+            func append(_ chunk: Data) {
+                data.append(chunk)
+                if data.count > limit {
+                    data.removeFirst(data.count - limit)
+                }
+            }
+        }
+
+        let tail = TailBox()
+        let group = DispatchGroup()
+
+        group.enter()
+        let errHandle = stderrPipe.fileHandleForReading
+        DispatchQueue.global(qos: .utility).async {
+            defer { group.leave() }
+            while true {
+                let chunk = errHandle.availableData
+                if chunk.isEmpty { break }
+                tail.append(chunk)
+            }
+        }
+
+        group.enter()
+        let outHandle = stdoutPipe.fileHandleForReading
+        DispatchQueue.global(qos: .utility).async {
+            defer { group.leave() }
+            var buffer = Data()
+            let totalUs = durationSeconds * 1_000_000.0
+            while true {
+                let chunk = outHandle.availableData
+                if chunk.isEmpty { break }
+                buffer.append(chunk)
+                while let newlineRange = buffer.firstRange(of: Data([0x0A])) {
+                    let lineData = buffer.subdata(in: buffer.startIndex..<newlineRange.lowerBound)
+                    buffer.removeSubrange(buffer.startIndex...newlineRange.lowerBound)
+                    guard let line = String(data: lineData, encoding: .utf8) else { continue }
+                    if line.hasPrefix("out_time_us=") {
+                        if let us = Double(line.dropFirst("out_time_us=".count)), us >= 0 {
+                            onProgress(min(us / totalUs, 0.99))
+                        }
+                    } else if line == "progress=end" {
+                        onProgress(1.0)
+                    }
+                }
+            }
+        }
+
+        try proc.run()
+        proc.waitUntilExit()
+        group.wait()
+
+        if proc.terminationStatus != 0 {
+            let errText = String(data: tail.data, encoding: .utf8)?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? "Process exited with code \(proc.terminationStatus)"
+            throw ConversionError.processFailed(String(errText.suffix(240)))
+        }
+    }
 
     static func runProcess(
         executable: String,

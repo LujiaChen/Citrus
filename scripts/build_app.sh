@@ -32,6 +32,7 @@ swiftc -O -swift-version 5 \
     -framework AVFoundation \
     -framework CoreMedia \
     -framework ServiceManagement \
+    -framework UserNotifications \
     "${SWIFT_FILES[@]}" \
     -o "$BUILD_BIN"
 

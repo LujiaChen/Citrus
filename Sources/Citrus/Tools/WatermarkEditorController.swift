@@ -86,12 +86,11 @@ final class WatermarkEditorController: NSObject, NSWindowDelegate {
         let revealInFinder = AppSettings.shared.revealInFinder
 
         window?.close()
-        ProgressHUD.shared.show(title: "Watermarking PDF", subtitle: url.lastPathComponent, progress: 0.2)
 
         Task.detached(priority: .userInitiated) {
             guard let doc = PDFDocument(url: url) else {
                 await MainActor.run {
-                    ProgressHUD.shared.finish(title: "Watermark failed", subtitle: "Could not open PDF", isError: true)
+                    NativeNotifier.notifyError(title: "Watermark failed", message: "Could not open PDF")
                 }
                 return
             }
@@ -100,7 +99,7 @@ final class WatermarkEditorController: NSObject, NSWindowDelegate {
             var mediaBox = doc.page(at: 0)?.bounds(for: .mediaBox) ?? CGRect(x: 0, y: 0, width: 612, height: 792)
             guard let pdfCtx = CGContext(dest as CFURL, mediaBox: &mediaBox, nil) else {
                 await MainActor.run {
-                    ProgressHUD.shared.finish(title: "Watermark failed", subtitle: "Could not create output PDF", isError: true)
+                    NativeNotifier.notifyError(title: "Watermark failed", message: "Could not create output PDF")
                 }
                 return
             }
@@ -136,7 +135,6 @@ final class WatermarkEditorController: NSObject, NSWindowDelegate {
             pdfCtx.closePDF()
 
             await MainActor.run {
-                ProgressHUD.shared.finish(title: "Watermarked PDF", subtitle: dest.lastPathComponent)
                 Feedback.success()
                 if revealInFinder {
                     NSWorkspace.shared.activateFileViewerSelecting([dest])
