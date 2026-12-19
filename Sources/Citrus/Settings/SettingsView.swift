@@ -127,19 +127,18 @@ struct SettingsView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(width: 520, height: 610)
+        .frame(width: 520, height: 624)
         .background(Color(nsColor: .windowBackgroundColor))
         .tint(accent)
         .focusEffectDisabled()
     }
 
-    // MARK: - General Tab (fits cleanly without cutoff)
+    // MARK: - General Tab (fits cleanly without scrolling)
 
     private var generalTab: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
-                sectionHeader("Appearance")
-                card(spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
+            sectionHeader("Appearance")
+            card(spacing: 9) {
                     HStack(spacing: 12) {
                         Text("Style")
                             .font(.system(size: 13))
@@ -190,7 +189,7 @@ struct SettingsView: View {
                 }
 
                 sectionHeader("General")
-                card(spacing: 8) {
+                card(spacing: 7) {
                     toggleRow("Launch at login", isOn: $settings.launchAtLogin)
                     Divider().opacity(0.45)
                     toggleRow("Sound feedback", isOn: $settings.soundFeedback)
@@ -204,7 +203,7 @@ struct SettingsView: View {
                             .padding(.leading, 23)
                     }
 
-                    Divider().opacity(0.45).padding(.vertical, 2)
+                    Divider().opacity(0.45).padding(.vertical, 1)
 
                     Text("Drag Modifiers")
                         .font(.system(size: 12, weight: .semibold))
@@ -216,7 +215,7 @@ struct SettingsView: View {
                         .font(.system(size: 10.5))
                         .foregroundStyle(.secondary)
 
-                    Divider().opacity(0.45).padding(.vertical, 2)
+                    Divider().opacity(0.45).padding(.vertical, 1)
 
                     HStack(spacing: 12) {
                         Text("Float Behaviour")
@@ -248,6 +247,8 @@ struct SettingsView: View {
                     }
                 }
 
+                Spacer(minLength: 0)
+
                 HStack {
                     Text("Background mode · Search \"Citrus\" in Spotlight to reopen.")
                         .font(.system(size: 10.5))
@@ -260,12 +261,11 @@ struct SettingsView: View {
                     .focusEffectDisabled()
                 }
                 .padding(.horizontal, 2)
-                .padding(.top, 2)
-            }
-            .padding(.horizontal, 18)
-            .padding(.top, 4)
-            .padding(.bottom, 12)
         }
+        .padding(.horizontal, 18)
+        .padding(.top, 2)
+        .padding(.bottom, 12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
     private func sectionHeader(_ text: String) -> some View {
@@ -487,10 +487,11 @@ struct SettingsView: View {
     }
 
     private func engineRow(_ name: String, path: String?) -> some View {
-        HStack {
+        HStack(spacing: 16) {
             Text(name)
                 .font(.system(size: 11.5, weight: .medium, design: .monospaced))
-            Spacer()
+                .fixedSize()
+            Spacer(minLength: 16)
             if let path {
                 Label(path, systemImage: "checkmark.circle.fill")
                     .font(.system(size: 10.5))
