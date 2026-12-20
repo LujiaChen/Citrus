@@ -566,7 +566,7 @@ struct SettingsView: View {
 
                     let targets = ConversionMatrix.targets(for: ui.selectedFormat)
                     if targets.isEmpty {
-                        Text("Input format ready for Phase 3 (LibreOffice / Pandoc / unar).")
+                        Text("Output format only.")
                             .font(.system(size: 11))
                             .foregroundStyle(.secondary)
                     } else {
@@ -626,9 +626,9 @@ struct SettingsView: View {
                 } else {
                     let ready = !ConversionMatrix.targets(for: ui.selectedFormat).isEmpty
                     HStack(spacing: 8) {
-                        Image(systemName: ready ? "checkmark.circle.fill" : "clock")
+                        Image(systemName: ready ? "checkmark.circle.fill" : "minus.circle")
                             .foregroundStyle(ready ? .green : .secondary)
-                        Text(ready ? "Active" : "Queued for Phase 3")
+                        Text(ready ? "Active" : "Output format only")
                             .font(.system(size: 12.5))
                     }
                 }
@@ -737,6 +737,8 @@ struct SettingsView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     matrixTable("Images", icon: "photo.on.rectangle", sources: [.jpg, .png, .webp, .heic, .tiff, .svg, .avif, .gif], targets: [.jpg, .png, .webp, .heic, .tiff, .avif, .gif, .pdf])
+                    matrixTable("Documents", icon: "doc.text", sources: [.pdf, .docx, .pptx, .txt, .md, .html, .epub], targets: [.pdf, .docx, .txt, .md, .html, .epub, .jpg, .png])
+                    matrixTable("Spreadsheets", icon: "tablecells", sources: [.xlsx, .csv], targets: [.xlsx, .csv, .pdf])
                     matrixTable("Video", icon: "film", sources: [.mp4, .mov, .mkv, .webm], targets: [.mp4, .mov, .mkv, .webm, .gif, .mp3])
                     matrixTable("Audio", icon: "waveform", sources: [.mp3, .m4a, .wav, .flac, .ogg, .opus], targets: [.mp3, .m4a, .wav, .flac, .ogg, .opus])
                     matrixTable("Subtitles", icon: "captions.bubble", sources: [.srt, .vtt], targets: [.srt, .vtt, .txt])

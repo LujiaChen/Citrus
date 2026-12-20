@@ -99,34 +99,6 @@ enum ConversionMatrix {
     static let subtitleTargets: [FileFormat] = [.srt, .vtt, .txt]
     static let archiveTargets: [FileFormat] = [.zip]
 
-    /// Formats currently runnable end-to-end in Phase 1 (native + ffmpeg + zip).
-    static func isImplemented(from source: FileFormat, to target: FileFormat) -> Bool {
-        guard source != target else { return false }
-        switch source.category {
-        case .image:
-            return [.jpg, .png, .webp, .heic, .tiff, .avif, .gif, .pdf].contains(target)
-        case .video:
-            return [.mp4, .mov, .mkv, .webm, .gif, .mp3, .m4a, .wav].contains(target)
-        case .audio:
-            return [.mp3, .m4a, .wav, .flac, .ogg, .opus].contains(target)
-        case .subtitle:
-            return [.srt, .vtt, .txt].contains(target)
-        case .archive:
-            return source == .rar && target == .zip
-        case .document:
-            if source == .pdf {
-                return [.png, .jpg, .txt].contains(target)
-            }
-            if source == .txt && target == .md { return true }
-            if source == .md && target == .txt { return true }
-            return false
-        case .spreadsheet:
-            return false
-        case .unknown:
-            return false
-        }
-    }
-
     static func targets(for source: FileFormat) -> [FileFormat] {
         let candidates: [FileFormat]
         switch source.category {
@@ -141,19 +113,42 @@ enum ConversionMatrix {
         case .archive:
             candidates = source == .rar ? [.zip] : []
         case .document:
-            if source == .pdf {
+            switch source {
+            case .pdf:
                 candidates = [.jpg, .png, .txt]
-            } else if source == .txt {
-                candidates = [.md]
-            } else if source == .md {
-                candidates = [.txt]
-            } else {
+            case .docx:
+                candidates = [.pdf, .txt, .md, .html, .epub, .png, .jpg]
+            case .pptx:
+                candidates = [.pdf, .png, .jpg]
+            case .txt:
+                candidates = [.pdf, .md, .html, .docx, .epub]
+            case .md:
+                candidates = [.pdf, .html, .txt, .docx, .epub]
+            case .html:
+                candidates = [.pdf, .md, .txt, .docx, .epub]
+            case .epub:
+                candidates = [.pdf, .md, .txt, .html, .docx]
+            default:
                 candidates = []
             }
-        case .spreadsheet, .unknown:
+        case .spreadsheet:
+            switch source {
+            case .xlsx:
+                candidates = [.pdf, .csv]
+            case .csv:
+                candidates = [.xlsx, .pdf]
+            default:
+                candidates = []
+            }
+        case .unknown:
             candidates = []
         }
-        return candidates.filter { $0 != source && isImplemented(from: source, to: $0) }
+        return candidates.filter { $0 != source }
+    }
+
+    static func isImplemented(from source: FileFormat, to target: FileFormat) -> Bool {
+        guard source != target else { return false }
+        return targets(for: source).contains(target)
     }
 
     static func commonTargets(for urls: [URL]) -> [FileFormat] {
@@ -164,10 +159,8 @@ enum ConversionMatrix {
         var intersection = Set(targets(for: first))
         for src in uniqueSources.dropFirst() {
             let t = Set(targets(for: src))
-            // Allow converting mixed images to a common format, keeping exact intersection.
             intersection.formIntersection(t)
         }
-        // Keep a stable display order.
         let ordered = targets(for: first)
         return ordered.filter { intersection.contains($0) }
     }

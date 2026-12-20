@@ -79,14 +79,15 @@ enum ConversionEngine {
                 return ConversionResult(sourceURL: source, outputURLs: [out])
             }
 
-            // Plain TXT <-> MD
-            if (sourceFormat == .txt && target == .md) || (sourceFormat == .md && target == .txt) {
-                let dest = try reservedDestination ?? reserveUniqueOutputURL(for: source, newExtension: target.fileExtension)
-                if FileManager.default.fileExists(atPath: dest.path) {
-                    try FileManager.default.removeItem(at: dest)
-                }
-                try FileManager.default.copyItem(at: source, to: dest)
-                return ConversionResult(sourceURL: source, outputURLs: [dest])
+            // Documents & Spreadsheets (Phase 3: LibreOffice / pandoc)
+            if sourceFormat.category == .document || sourceFormat.category == .spreadsheet {
+                return try convertDocumentOrSpreadsheet(
+                    source: source,
+                    sourceFormat: sourceFormat,
+                    to: target,
+                    jpegQuality: jpegQuality,
+                    reservedDestination: reservedDestination
+                )
             }
 
             // Archive RAR -> ZIP
@@ -241,6 +242,187 @@ enum ConversionEngine {
             throw error
         }
         return dest
+    }
+
+    // MARK: - Documents & Spreadsheets (Phase 3: LibreOffice / pandoc)
+
+    private static func convertDocumentOrSpreadsheet(
+        source: URL,
+        sourceFormat: FileFormat,
+        to target: FileFormat,
+        jpegQuality: Double,
+        reservedDestination: URL? = nil
+    ) throws -> ConversionResult {
+        // Fast direct TXT <-> MD without subprocess overhead.
+        if (sourceFormat == .txt && target == .md) || (sourceFormat == .md && target == .txt) {
+            let dest = try reservedDestination ?? reserveUniqueOutputURL(for: source, newExtension: target.fileExtension)
+            if FileManager.default.fileExists(atPath: dest.path) {
+                try FileManager.default.removeItem(at: dest)
+            }
+            try FileManager.default.copyItem(at: source, to: dest)
+            return ConversionResult(sourceURL: source, outputURLs: [dest])
+        }
+
+        // Office (DOCX / PPTX) -> Images (JPG / PNG) via LibreOffice temp PDF -> native PDF renderer.
+        if (sourceFormat == .docx || sourceFormat == .pptx) && (target == .png || target == .jpg) {
+            let fm = FileManager.default
+            let tempDir = fm.temporaryDirectory.appendingPathComponent("citrus_office_img_\(UUID().uuidString)", isDirectory: true)
+            try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
+            defer { try? fm.removeItem(at: tempDir) }
+
+            let tempPDF = try runLibreOfficeConvert(source: source, toExtension: "pdf", outputDir: tempDir)
+            let namedTempPDF = tempDir.appendingPathComponent(source.deletingPathExtension().lastPathComponent).appendingPathExtension("pdf")
+            if tempPDF.path != namedTempPDF.path {
+                try? fm.removeItem(at: namedTempPDF)
+                try fm.moveItem(at: tempPDF, to: namedTempPDF)
+            }
+            let pdfResult = try convertPDF(source: namedTempPDF, to: target, jpegQuality: jpegQuality, reservedDestination: nil)
+            let destDir = source.deletingLastPathComponent()
+            var finalURLs: [URL] = []
+            for out in pdfResult.outputURLs {
+                let parent = out.deletingLastPathComponent()
+                if parent.path == tempDir.path {
+                    let finalDest = try reservedDestination ?? reserveUniqueOutputURL(for: source, newExtension: target.fileExtension)
+                    try? fm.removeItem(at: finalDest)
+                    try fm.moveItem(at: out, to: finalDest)
+                    finalURLs.append(finalDest)
+                } else {
+                    if let reservedDestination {
+                        try? fm.removeItem(at: reservedDestination)
+                    }
+                    let targetFolder = uniqueDestination(dir: destDir, fileName: parent.lastPathComponent)
+                    try fm.moveItem(at: parent, to: targetFolder)
+                    let items = try fm.contentsOfDirectory(at: targetFolder, includingPropertiesForKeys: nil).sorted { $0.lastPathComponent < $1.lastPathComponent }
+                    return ConversionResult(sourceURL: source, outputURLs: items)
+                }
+            }
+            return ConversionResult(sourceURL: source, outputURLs: finalURLs)
+        }
+
+        // MD / EPUB -> PDF via pandoc temp DOCX -> LibreOffice PDF (clean formatting without requiring LaTeX).
+        if (sourceFormat == .md || sourceFormat == .epub) && target == .pdf {
+            let fm = FileManager.default
+            let tempDir = fm.temporaryDirectory.appendingPathComponent("citrus_doc_pdf_\(UUID().uuidString)", isDirectory: true)
+            try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
+            defer { try? fm.removeItem(at: tempDir) }
+
+            let tempDOCX = tempDir.appendingPathComponent("intermediate.docx")
+            try runPandocConvert(source: source, sourceFormat: sourceFormat, to: .docx, destination: tempDOCX)
+            let tempPDF = try runLibreOfficeConvert(source: tempDOCX, toExtension: "pdf", outputDir: tempDir)
+            let dest = try reservedDestination ?? reserveUniqueOutputURL(for: source, newExtension: "pdf")
+            try? fm.removeItem(at: dest)
+            try fm.moveItem(at: tempPDF, to: dest)
+            return ConversionResult(sourceURL: source, outputURLs: [dest])
+        }
+
+        // LibreOffice routes: layout-faithful Office/PDF/CSV conversions.
+        let useLibreOffice: Bool = {
+            switch (sourceFormat, target) {
+            case (.docx, .pdf), (.pptx, .pdf), (.xlsx, .pdf), (.xlsx, .csv), (.csv, .xlsx), (.csv, .pdf), (.html, .pdf), (.txt, .pdf):
+                return true
+            default:
+                return false
+            }
+        }()
+
+        if useLibreOffice {
+            let fm = FileManager.default
+            let tempDir = fm.temporaryDirectory.appendingPathComponent("citrus_lo_\(UUID().uuidString)", isDirectory: true)
+            try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
+            defer { try? fm.removeItem(at: tempDir) }
+
+            let produced = try runLibreOfficeConvert(source: source, toExtension: target.fileExtension, outputDir: tempDir)
+            let dest = try reservedDestination ?? reserveUniqueOutputURL(for: source, newExtension: target.fileExtension)
+            try? fm.removeItem(at: dest)
+            try fm.moveItem(at: produced, to: dest)
+            return ConversionResult(sourceURL: source, outputURLs: [dest])
+        }
+
+        // Pandoc routes: fast structured text conversions.
+        let dest = try reservedDestination ?? reserveUniqueOutputURL(for: source, newExtension: target.fileExtension)
+        try? FileManager.default.removeItem(at: dest)
+        try runPandocConvert(source: source, sourceFormat: sourceFormat, to: target, destination: dest)
+        return ConversionResult(sourceURL: source, outputURLs: [dest])
+    }
+
+    private static func runLibreOfficeConvert(source: URL, toExtension ext: String, outputDir: URL) throws -> URL {
+        guard let soffice = ToolLocator.libreOffice else {
+            throw ConversionError.missingTool("LibreOffice (expected at /Applications/LibreOffice.app)")
+        }
+        let fm = FileManager.default
+        let profileDir = fm.temporaryDirectory.appendingPathComponent("citrus_lo_profile_\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: profileDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: profileDir) }
+
+        let profileArg = "-env:UserInstallation=\(profileDir.absoluteString)"
+        try runProcess(
+            executable: soffice,
+            arguments: [profileArg, "--headless", "--convert-to", ext, "--outdir", outputDir.path, source.path]
+        )
+
+        let baseName = source.deletingPathExtension().lastPathComponent
+        let expected = outputDir.appendingPathComponent(baseName).appendingPathExtension(ext)
+        if fm.fileExists(atPath: expected.path) {
+            let attrs = try? fm.attributesOfItem(atPath: expected.path)
+            let size = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
+            guard size > 0 else {
+                throw ConversionError.ioFailed("LibreOffice produced an empty file for \(source.lastPathComponent)")
+            }
+            return expected
+        }
+
+        let items = try fm.contentsOfDirectory(at: outputDir, includingPropertiesForKeys: [.fileSizeKey])
+        if let found = items.first(where: { $0.pathExtension.lowercased() == ext.lowercased() }) {
+            let size = (try? found.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            guard size > 0 else {
+                throw ConversionError.ioFailed("LibreOffice produced an empty file for \(source.lastPathComponent)")
+            }
+            return found
+        }
+        throw ConversionError.processFailed("LibreOffice failed to convert \(source.lastPathComponent) to .\(ext)")
+    }
+
+    private static func runPandocConvert(source: URL, sourceFormat: FileFormat, to target: FileFormat, destination: URL) throws {
+        guard let pandoc = ToolLocator.pandoc else {
+            throw ConversionError.missingTool("pandoc (brew install pandoc)")
+        }
+
+        let fromFormat: String = {
+            switch sourceFormat {
+            case .md: return "markdown"
+            case .txt: return "plain"
+            case .html: return "html"
+            case .epub: return "epub"
+            case .docx: return "docx"
+            default: return sourceFormat.rawValue
+            }
+        }()
+
+        let toFormat: String = {
+            switch target {
+            case .md: return "markdown"
+            case .txt: return "plain"
+            case .html: return "html"
+            case .epub: return "epub"
+            case .docx: return "docx"
+            default: return target.rawValue
+            }
+        }()
+
+        var args = ["-f", fromFormat, "-t", toFormat, "-o", destination.path]
+        if target == .html || target == .epub {
+            args.append("--standalone")
+        }
+        args.append(source.path)
+
+        try runProcess(executable: pandoc, arguments: args)
+
+        let attrs = try? FileManager.default.attributesOfItem(atPath: destination.path)
+        let size = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
+        guard size > 0 else {
+            try? FileManager.default.removeItem(at: destination)
+            throw ConversionError.ioFailed("pandoc produced an empty file for \(source.lastPathComponent)")
+        }
     }
 
     // MARK: - Images
