@@ -34,7 +34,7 @@ enum Feedback {
     static func sliceChanged() {
         let settings = AppSettings.shared
         if settings.hapticFeedback {
-            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+            NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
         }
         if settings.soundFeedback {
             playWAV(tickSoundData, key: "tick")
@@ -45,7 +45,11 @@ enum Feedback {
     static func wheelOpened() {
         let settings = AppSettings.shared
         if settings.hapticFeedback {
-            NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
+            let performer = NSHapticFeedbackManager.defaultPerformer
+            performer.perform(.levelChange, performanceTime: .now)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.035) {
+                performer.perform(.levelChange, performanceTime: .now)
+            }
         }
         if settings.soundFeedback {
             playWAV(openSoundData, key: "open")
@@ -55,6 +59,9 @@ enum Feedback {
     @MainActor
     static func success() {
         let settings = AppSettings.shared
+        if settings.hapticFeedback {
+            NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+        }
         if settings.soundFeedback {
             playWAV(successSoundData, key: "success")
         }
