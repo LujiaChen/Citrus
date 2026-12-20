@@ -17,14 +17,16 @@ final class TrimEditorState: ObservableObject {
 }
 
 @MainActor
-final class TrimEditorController {
+final class TrimEditorController: NSObject, NSWindowDelegate {
     static let shared = TrimEditorController()
 
     private let state = TrimEditorState()
     private var window: NSWindow?
     private var loadGeneration: Int = 0
+    private var activeProcess: Process?
 
     func show(for url: URL) {
+        cancelActiveProcess()
         loadGeneration += 1
         let gen = loadGeneration
 
@@ -79,6 +81,7 @@ final class TrimEditorController {
             w.title = "Trim"
             w.isReleasedWhenClosed = false
             w.level = .floating
+            w.delegate = self
             w.contentView = NSHostingView(rootView: root)
             w.center()
             self.window = w
@@ -89,12 +92,28 @@ final class TrimEditorController {
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    func windowWillClose(_ notification: Notification) {
+        cancelActiveProcess()
+        loadGeneration += 1
+        state.sourceURL = nil
+        state.isProcessing = false
+        state.isDurationLoaded = false
+    }
+
+    private func cancelActiveProcess() {
+        if let proc = activeProcess, proc.isRunning {
+            proc.terminate()
+        }
+        activeProcess = nil
+    }
+
     private func performTrim() {
         guard let url = state.sourceURL, state.isDurationLoaded, !state.isProcessing else { return }
         guard let ffmpeg = ToolLocator.ffmpeg else {
             state.errorMessage = "Missing ffmpeg (install via: brew install ffmpeg)"
             return
         }
+        let gen = loadGeneration
         let start = max(0, state.startTime)
         let end = max(start + 0.1, min(state.duration, state.endTime))
         let ext = url.pathExtension.isEmpty ? "mp4" : url.pathExtension
@@ -114,13 +133,25 @@ final class TrimEditorController {
             args = ["-nostdin", "-loglevel", "error", "-y", "-ss", startStr, "-i", url.path, "-t", durStr, "-c", "copy", dest.path]
         }
 
-        Task.detached(priority: .userInitiated) {
+        Task.detached(priority: .userInitiated) { [weak self] in
             do {
                 try ConversionEngine.runProcess(
                     executable: ffmpeg,
-                    arguments: args
+                    arguments: args,
+                    onProcessStart: { [weak self] proc in
+                        Task { @MainActor in
+                            guard let self else { return }
+                            if self.loadGeneration == gen {
+                                self.activeProcess = proc
+                            } else if proc.isRunning {
+                                proc.terminate()
+                            }
+                        }
+                    }
                 )
                 await MainActor.run {
+                    guard let self, self.loadGeneration == gen, self.state.sourceURL == url else { return }
+                    self.activeProcess = nil
                     self.state.isProcessing = false
                     Feedback.success()
                     if AppSettings.shared.revealInFinder {
@@ -130,6 +161,8 @@ final class TrimEditorController {
                 }
             } catch {
                 await MainActor.run {
+                    guard let self, self.loadGeneration == gen, self.state.sourceURL == url else { return }
+                    self.activeProcess = nil
                     self.state.isProcessing = false
                     self.state.errorMessage = error.localizedDescription
                 }

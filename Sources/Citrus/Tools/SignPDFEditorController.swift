@@ -25,6 +25,11 @@ final class SignPDFEditorController: NSObject, NSWindowDelegate {
     func show(for url: URL) {
         guard let doc = PDFDocument(url: url), doc.pageCount > 0 else {
             DebugLog.write("SignPDF: could not open PDF \(url.lastPathComponent)")
+            NativeNotifier.notifyError(title: "Cannot open PDF", message: "Could not open \(url.lastPathComponent).")
+            return
+        }
+        guard !doc.isLocked else {
+            NativeNotifier.notifyError(title: "PDF is locked", message: "\(url.lastPathComponent) is password-protected.")
             return
         }
         self.pdfDoc = doc
@@ -88,7 +93,7 @@ final class SignPDFEditorController: NSObject, NSWindowDelegate {
         window?.close()
 
         Task.detached(priority: .userInitiated) {
-            guard let doc = PDFDocument(url: url), doc.pageCount > 0 else {
+            guard let doc = PDFDocument(url: url), !doc.isLocked, doc.pageCount > 0 else {
                 await MainActor.run {
                     NativeNotifier.notifyError(title: "Sign PDF failed", message: "Could not open \(url.lastPathComponent)")
                 }
@@ -115,7 +120,7 @@ final class SignPDFEditorController: NSObject, NSWindowDelegate {
 
                     if i == clampedIdx {
                         let sigW = box.width * sigScale
-                        let sigH = sigW * 0.42
+                        let sigH = sigW * 0.5
                         let cx = box.minX + sigCenter.x * box.width
                         let cy = box.minY + (1.0 - sigCenter.y) * box.height
                         let sigRect = CGRect(x: cx - sigW * 0.5, y: cy - sigH * 0.5, width: sigW, height: sigH)
@@ -381,7 +386,7 @@ private final class SignPageCanvasView: NSView {
         NSBezierPath(rect: pr).stroke()
 
         let sigW = pr.width * signatureScale
-        let sigH = sigW * 0.42
+        let sigH = sigW * 0.5
         let cx = pr.minX + signatureCenter.x * pr.width
         let cy = pr.minY + signatureCenter.y * pr.height
         let sigRect = CGRect(x: cx - sigW * 0.5, y: cy - sigH * 0.5, width: sigW, height: sigH)

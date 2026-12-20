@@ -234,7 +234,7 @@ enum ConversionEngine {
         do {
             try runProcess(
                 executable: "/usr/bin/zip",
-                arguments: ["-r", "-q", "-y", "-D", "-nw", dest.path, "--"] + items,
+                arguments: ["-r", "-q", "-y", "-D", "-nw", dest.path, "."],
                 currentDirectory: tempDir
             )
         } catch {
@@ -419,7 +419,7 @@ enum ConversionEngine {
             }
         }()
 
-        var args = ["-f", fromFormat, "-t", toFormat, "-o", destination.path]
+        var args = ["--sandbox", "-f", fromFormat, "-t", toFormat, "-o", destination.path]
         if target == .html || target == .epub {
             args.append("--standalone")
         }
@@ -539,28 +539,51 @@ enum ConversionEngine {
         }
         // Resolve the real bundle identifier so osascript compiles against the exact installed Pages
         // dictionary (classic Pages uses com.apple.iWork.Pages; Creator Studio / newer builds may differ).
+        func escapeAppleScriptString(_ s: String) -> String {
+            s.replacingOccurrences(of: "\\", with: "\\\\")
+             .replacingOccurrences(of: "\"", with: "\\\"")
+             .replacingOccurrences(of: "\n", with: "")
+             .replacingOccurrences(of: "\r", with: "")
+        }
         let targetSpec: String
         if let bid = Bundle(path: appPath)?.bundleIdentifier, !bid.isEmpty {
-            let safeBid = bid.replacingOccurrences(of: "\"", with: "")
-            targetSpec = "id \"\(safeBid)\""
+            targetSpec = "id \"\(escapeAppleScriptString(bid))\""
         } else {
-            let safePath = appPath.replacingOccurrences(of: "\"", with: "")
-            targetSpec = "\"\(safePath)\""
+            targetSpec = "\"\(escapeAppleScriptString(appPath))\""
         }
 
         let script = """
         on run argv
             set srcPath to item 1 of argv
             set dstPath to item 2 of argv
+            set wasOpen to false
             tell application \(targetSpec)
-                set doc to open (POSIX file srcPath as alias)
+                set targetAlias to POSIX file srcPath as alias
+                try
+                    repeat with d in documents
+                        try
+                            if (file of d) as alias is targetAlias then
+                                set wasOpen to true
+                                set doc to d
+                                exit repeat
+                            end if
+                        end try
+                    end repeat
+                end try
+                if not wasOpen then
+                    set doc to open targetAlias
+                end if
                 try
                     export doc to (POSIX file dstPath) as \(pagesFormatName)
-                    close doc saving no
-                on error errMsg number errNum
-                    try
+                    if not wasOpen then
                         close doc saving no
-                    end try
+                    end if
+                on error errMsg number errNum
+                    if not wasOpen then
+                        try
+                            close doc saving no
+                        end try
+                    end if
                     error errMsg number errNum
                 end try
             end tell
@@ -569,7 +592,8 @@ enum ConversionEngine {
 
         try runProcess(
             executable: "/usr/bin/osascript",
-            arguments: ["-e", script, source.path, destination.path]
+            arguments: ["-e", script, source.path, destination.path],
+            timeout: 45.0
         )
 
         let attrs = try? FileManager.default.attributesOfItem(atPath: destination.path)
@@ -628,7 +652,21 @@ enum ConversionEngine {
             if target == .jpg || target == .heic || target == .webp || target == .avif {
                 props[kCGImageDestinationLossyCompressionQuality] = jpegQuality
             }
-            CGImageDestinationAddImage(destination, cgImage, props as CFDictionary)
+            let outputCGImage: CGImage
+            if target == .jpg,
+               (cgImage.alphaInfo == .premultipliedFirst || cgImage.alphaInfo == .premultipliedLast ||
+                cgImage.alphaInfo == .first || cgImage.alphaInfo == .last),
+               let cs = CGColorSpace(name: CGColorSpace.sRGB),
+               let ctx = CGContext(data: nil, width: cgImage.width, height: cgImage.height, bitsPerComponent: 8, bytesPerRow: 0, space: cs, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) {
+                let rect = CGRect(x: 0, y: 0, width: cgImage.width, height: cgImage.height)
+                ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+                ctx.fill(rect)
+                ctx.draw(cgImage, in: rect)
+                outputCGImage = ctx.makeImage() ?? cgImage
+            } else {
+                outputCGImage = cgImage
+            }
+            CGImageDestinationAddImage(destination, outputCGImage, props as CFDictionary)
             if CGImageDestinationFinalize(destination) {
                 return dest
             }
@@ -721,7 +759,8 @@ enum ConversionEngine {
             ? ([kCGImageDestinationLossyCompressionQuality: jpegQuality] as CFDictionary)
             : nil
         let colorSpace = CGColorSpaceCreateDeviceRGB()
-        let scale: CGFloat = 2.0
+        let desiredScale: CGFloat = 2.0
+        let maxEdge: CGFloat = 4096.0
 
         for i in 0..<pageCount {
             autoreleasepool {
@@ -730,6 +769,7 @@ enum ConversionEngine {
                     return
                 }
                 let displaySize = orientedPDFPageSize(page)
+                let scale = min(desiredScale, maxEdge / max(displaySize.width, displaySize.height, 1))
                 let pixelW = max(1, Int((displaySize.width * scale).rounded()))
                 let pixelH = max(1, Int((displaySize.height * scale).rounded()))
                 guard let ctx = CGContext(
@@ -798,10 +838,24 @@ enum ConversionEngine {
         let hasAACAT: Bool
     }
 
-    static let ffmpegCapabilities: FFmpegCapabilities = {
+    private static let ffmpegCapsLock = NSLock()
+    private static var cachedFFmpegCaps: (key: String, caps: FFmpegCapabilities)?
+
+    static func currentFFmpegCapabilities() -> FFmpegCapabilities {
         guard let ffmpeg = ToolLocator.ffmpeg else {
             return FFmpegCapabilities(hasH264VT: false, hasHEVCVT: false, hasAACAT: false)
         }
+        let attrs = try? FileManager.default.attributesOfItem(atPath: ffmpeg)
+        let mtime = (attrs?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+        let cacheKey = "\(ffmpeg)@\(mtime)"
+
+        ffmpegCapsLock.lock()
+        if let cached = cachedFFmpegCaps, cached.key == cacheKey {
+            ffmpegCapsLock.unlock()
+            return cached.caps
+        }
+        ffmpegCapsLock.unlock()
+
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: ffmpeg)
         proc.arguments = ["-hide_banner", "-encoders"]
@@ -815,12 +869,16 @@ enum ConversionEngine {
         let data = out.fileHandleForReading.readDataToEndOfFile()
         proc.waitUntilExit()
         let text = String(data: data, encoding: .utf8) ?? ""
-        return FFmpegCapabilities(
+        let caps = FFmpegCapabilities(
             hasH264VT: text.contains("h264_videotoolbox"),
             hasHEVCVT: text.contains("hevc_videotoolbox"),
             hasAACAT: text.contains("aac_at")
         )
-    }()
+        ffmpegCapsLock.lock()
+        cachedFFmpegCaps = (cacheKey, caps)
+        ffmpegCapsLock.unlock()
+        return caps
+    }
 
     private static func canRemuxContainer(source: URL, target: FileFormat) -> (ok: Bool, needsHVC1Tag: Bool) {
         let srcExt = source.pathExtension.lowercased()
@@ -883,7 +941,7 @@ enum ConversionEngine {
             throw ConversionError.missingTool("ffmpeg (expected at /opt/homebrew/bin/ffmpeg)")
         }
         let dest = try reservedDestination ?? reserveUniqueOutputURL(for: source, newExtension: target.fileExtension)
-        let caps = ffmpegCapabilities
+        let caps = currentFFmpegCapabilities()
         let aacCodec = caps.hasAACAT ? "aac_at" : "aac"
 
         // Fast lossless remux when MP4 <-> MOV already uses H.264/HEVC + AAC.
@@ -982,34 +1040,55 @@ enum ConversionEngine {
     // MARK: - Subtitles
 
     private static func convertSubtitle(source: URL, sourceFormat: FileFormat, to target: FileFormat, reservedDestination: URL? = nil) throws -> URL {
-        let content = try String(contentsOf: source, encoding: .utf8)
+        let rawData = try Data(contentsOf: source)
+        var content = String(data: rawData, encoding: .utf8)
+            ?? String(data: rawData, encoding: .isoLatin1)
+            ?? ""
+        if content.hasPrefix("\u{FEFF}") {
+            content.removeFirst()
+        }
+        content = content.replacingOccurrences(of: "\r\n", with: "\n")
+                         .replacingOccurrences(of: "\r", with: "\n")
         let dest = try reservedDestination ?? reserveUniqueOutputURL(for: source, newExtension: target.fileExtension)
 
+        let lines = content.components(separatedBy: "\n")
         let converted: String
         switch (sourceFormat, target) {
         case (.srt, .vtt):
-            let body = content.replacingOccurrences(
-                of: #"(\d{2}:\d{2}:\d{2}),(\d{3})"#,
-                with: "$1.$2",
-                options: .regularExpression
-            )
-            converted = "WEBVTT\n\n" + body
+            let outLines = lines.map { line -> String in
+                guard line.contains("-->") else { return line }
+                return line.replacingOccurrences(
+                    of: #"(\d{2}:\d{2}:\d{2}),(\d{3})"#,
+                    with: "$1.$2",
+                    options: .regularExpression
+                )
+            }
+            converted = "WEBVTT\n\n" + outLines.joined(separator: "\n")
         case (.vtt, .srt):
-            var body = content.replacingOccurrences(of: #"^WEBVTT[^\n]*\n+"#, with: "", options: .regularExpression)
-            body = body.replacingOccurrences(
-                of: #"(\d{2}:\d{2}:\d{2})\.(\d{3})"#,
-                with: "$1,$2",
-                options: .regularExpression
-            )
-            converted = body
+            let stripped = content.replacingOccurrences(of: #"^WEBVTT[^\n]*\n+"#, with: "", options: .regularExpression)
+            let outLines = stripped.components(separatedBy: "\n").map { line -> String in
+                guard line.contains("-->") else { return line }
+                return line.replacingOccurrences(
+                    of: #"(\d{2}:\d{2}:\d{2})\.(\d{3})"#,
+                    with: "$1,$2",
+                    options: .regularExpression
+                )
+            }
+            converted = outLines.joined(separator: "\n")
         case (_, .txt):
-            var text = content.replacingOccurrences(of: #"^WEBVTT[^\n]*\n+"#, with: "", options: .regularExpression)
-            text = text.replacingOccurrences(of: #"(?m)^\d+\s*$"#, with: "", options: .regularExpression)
-            text = text.replacingOccurrences(of: #"(?m)^.*-->.*$"#, with: "", options: .regularExpression)
-            converted = text.components(separatedBy: .newlines)
-                .map { $0.trimmingCharacters(in: .whitespaces) }
-                .filter { !$0.isEmpty }
-                .joined(separator: "\n")
+            var result: [String] = []
+            for (idx, rawLine) in lines.enumerated() {
+                let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+                if trimmed.isEmpty || trimmed.hasPrefix("WEBVTT") || trimmed.contains("-->") {
+                    continue
+                }
+                let isCueIndex = trimmed.allSatisfy(\.isNumber)
+                    && idx + 1 < lines.count
+                    && lines[idx + 1].contains("-->")
+                if isCueIndex { continue }
+                result.append(trimmed)
+            }
+            converted = result.joined(separator: "\n")
         default:
             throw ConversionError.unsupported("\(sourceFormat.label) → \(target.label)")
         }
@@ -1108,7 +1187,9 @@ enum ConversionEngine {
     static func runProcess(
         executable: String,
         arguments: [String],
-        currentDirectory: URL? = nil
+        currentDirectory: URL? = nil,
+        timeout: TimeInterval? = nil,
+        onProcessStart: ((Process) -> Void)? = nil
     ) throws {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: executable)
@@ -1133,7 +1214,15 @@ enum ConversionEngine {
             }
         }
 
+        final class TimeoutFlag: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value = false
+            func set() { lock.lock(); value = true; lock.unlock() }
+            func get() -> Bool { lock.lock(); defer { lock.unlock() }; return value }
+        }
+
         let tail = TailBox()
+        let timedOut = TimeoutFlag()
         let group = DispatchGroup()
         group.enter()
         let readHandle = stderrPipe.fileHandleForReading
@@ -1147,8 +1236,34 @@ enum ConversionEngine {
         }
 
         try proc.run()
+        onProcessStart?(proc)
+
+        var timer: DispatchSourceTimer?
+        if let timeout, timeout > 0 {
+            let t = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
+            t.schedule(deadline: .now() + timeout)
+            t.setEventHandler {
+                if proc.isRunning {
+                    timedOut.set()
+                    proc.terminate()
+                    DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2.0) {
+                        if proc.isRunning {
+                            kill(proc.processIdentifier, SIGKILL)
+                        }
+                    }
+                }
+            }
+            t.resume()
+            timer = t
+        }
+
         proc.waitUntilExit()
+        timer?.cancel()
         group.wait()
+
+        if timedOut.get() {
+            throw ConversionError.processFailed("Operation timed out after \(Int(timeout ?? 0))s")
+        }
 
         if proc.terminationStatus != 0 {
             let errText = String(data: tail.data, encoding: .utf8)?

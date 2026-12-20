@@ -33,6 +33,6 @@
     <key>NSPrincipalClass</key>
     <string>NSApplication</string>
     <key>NSAppleEventsUsageDescription</key>
-    <string>Citrus uses Apple Events to open Terminal at the selected folder when you use the Terminal action.</string>
+    <string>Citrus uses Apple Events to automate Pages when converting .pages documents.</string>
 </dict>
 </plist>

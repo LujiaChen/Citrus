@@ -36,6 +36,11 @@ final class WatermarkEditorController: NSObject, NSWindowDelegate {
     func show(for url: URL) {
         guard let doc = PDFDocument(url: url), let page = doc.page(at: 0) else {
             DebugLog.write("Watermark: could not open PDF \(url.lastPathComponent)")
+            NativeNotifier.notifyError(title: "Cannot open PDF", message: "Could not open \(url.lastPathComponent).")
+            return
+        }
+        guard !doc.isLocked else {
+            NativeNotifier.notifyError(title: "PDF is locked", message: "\(url.lastPathComponent) is password-protected.")
             return
         }
         state.sourceURL = url
@@ -88,7 +93,7 @@ final class WatermarkEditorController: NSObject, NSWindowDelegate {
         window?.close()
 
         Task.detached(priority: .userInitiated) {
-            guard let doc = PDFDocument(url: url) else {
+            guard let doc = PDFDocument(url: url), !doc.isLocked else {
                 await MainActor.run {
                     NativeNotifier.notifyError(title: "Watermark failed", message: "Could not open PDF")
                 }

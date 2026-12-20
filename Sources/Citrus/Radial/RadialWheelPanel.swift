@@ -37,8 +37,8 @@ private final class WheelDropInterceptView: NSView {
 
     private func preferredOp(for sender: NSDraggingInfo) -> NSDragOperation {
         let mask = sender.draggingSourceOperationMask
-        if mask.contains(.generic) { return .generic }
         if mask.contains(.copy) { return .copy }
+        if mask.contains(.generic) { return .generic }
         return .move
     }
 
@@ -93,7 +93,7 @@ final class RadialWheelPanel {
         }
 
         let size = diameter
-        let canvas = size + 36
+        let canvas = ceil(size * 1.14) + 12
         var originX = screenPoint.x - canvas / 2
         var originY = screenPoint.y - canvas / 2
         if let screen = NSScreen.screens.first(where: { $0.frame.contains(screenPoint) }) ?? NSScreen.main {
@@ -156,7 +156,8 @@ final class RadialWheelPanel {
         panel?.orderFrontRegardless()
         isVisible = true
 
-        DispatchQueue.main.async {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.isVisible else { return }
             self.state.isPresented = true
         }
         Feedback.wheelOpened()

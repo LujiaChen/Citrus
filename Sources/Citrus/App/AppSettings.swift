@@ -96,6 +96,12 @@ final class AppSettings: ObservableObject {
     @Published var preserveMetadata: Bool {
         didSet { defaults.set(preserveMetadata, forKey: "preserveMetadata") }
     }
+    @Published var compressionStrong: Bool {
+        didSet { defaults.set(compressionStrong, forKey: "compressionStrong") }
+    }
+    @Published var imageSizeMaxDim: Int {
+        didSet { defaults.set(imageSizeMaxDim, forKey: "imageSizeMaxDim") }
+    }
 
     private let defaults = UserDefaults.standard
 
@@ -114,8 +120,10 @@ final class AppSettings: ObservableObject {
         self.floatBehavior = FloatBehavior(rawValue: defaults.string(forKey: "floatBehavior") ?? "") ?? .newFloat
         self.terminalApp = defaults.string(forKey: "terminalApp") ?? "Terminal"
         let savedQ = defaults.double(forKey: "jpegQuality")
-        self.jpegQuality = savedQ == 0 ? 0.85 : savedQ
+        self.jpegQuality = savedQ == 0 ? 0.85 : max(0.1, min(1.0, savedQ))
         self.preserveMetadata = defaults.object(forKey: "preserveMetadata") as? Bool ?? true
+        self.compressionStrong = defaults.bool(forKey: "compressionStrong")
+        self.imageSizeMaxDim = defaults.object(forKey: "imageSizeMaxDim") as? Int ?? 0
     }
 
     private func updateLoginItem() {

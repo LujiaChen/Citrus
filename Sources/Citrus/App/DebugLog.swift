@@ -33,7 +33,9 @@ enum DebugLog {
                 if !fm.fileExists(atPath: logURL.path) {
                     let dir = logURL.deletingLastPathComponent()
                     try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
-                    fm.createFile(atPath: logURL.path, contents: nil)
+                    fm.createFile(atPath: logURL.path, contents: nil, attributes: [.posixPermissions: 0o600])
+                } else {
+                    try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: logURL.path)
                 }
                 fileHandle = try? FileHandle(forWritingTo: logURL)
                 _ = try? fileHandle?.seekToEnd()

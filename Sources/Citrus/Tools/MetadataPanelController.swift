@@ -89,8 +89,13 @@ final class MetadataPanelController: NSObject, NSWindowDelegate {
                     self.state.isStripping = false
                     guard self.state.report?.url == url else { return }
                     self.state.report = newReport
-                    self.state.statusMessage = "Saved clean copy: \(cleanURL.lastPathComponent)"
-                    self.state.statusIsError = false
+                    if newReport.hasSensitiveMetadata {
+                        self.state.statusMessage = "Saved copy, but some embedded metadata (e.g. XMP) could not be removed."
+                        self.state.statusIsError = true
+                    } else {
+                        self.state.statusMessage = "Saved clean copy: \(cleanURL.lastPathComponent)"
+                        self.state.statusIsError = false
+                    }
                     Feedback.success()
                     if AppSettings.shared.revealInFinder {
                         NSWorkspace.shared.activateFileViewerSelecting([cleanURL])

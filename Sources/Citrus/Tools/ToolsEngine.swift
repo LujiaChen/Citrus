@@ -69,7 +69,11 @@ enum ToolsEngine {
             throw ConversionError.ioFailed("Could not read image: \(source.lastPathComponent)")
         }
 
-        let maxDim: CGFloat = 2400
+        let (compressionStrong, configuredMaxDim) = (
+            UserDefaults.standard.bool(forKey: "compressionStrong"),
+            UserDefaults.standard.integer(forKey: "imageSizeMaxDim")
+        )
+        let maxDim: CGFloat = configuredMaxDim > 0 ? CGFloat(configuredMaxDim) : .greatestFiniteMagnitude
         let propsDict = (CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [String: Any]) ?? [:]
         let rawW = (propsDict[kCGImagePropertyPixelWidth as String] as? NSNumber)?.doubleValue ?? 0
         let rawH = (propsDict[kCGImagePropertyPixelHeight as String] as? NSNumber)?.doubleValue ?? 0
@@ -100,7 +104,7 @@ enum ToolsEngine {
 
         let props: [CFString: Any]
         if targetFormat == .jpg || targetFormat == .heic || targetFormat == .avif || targetFormat == .webp {
-            props = [kCGImageDestinationLossyCompressionQuality: 0.62]
+            props = [kCGImageDestinationLossyCompressionQuality: compressionStrong ? 0.45 : 0.68]
         } else {
             props = [:]
         }
@@ -132,6 +136,10 @@ enum ToolsEngine {
         guard let doc = PDFDocument(url: source) else {
             throw ConversionError.ioFailed("Could not open PDF: \(source.lastPathComponent)")
         }
+        guard !doc.isLocked else {
+            throw ConversionError.ioFailed("PDF is password-protected: \(source.lastPathComponent)")
+        }
+        let origBytes = fileSizeBytes(of: source)
         let dest = uniqueOutputURL(for: source, suffix: "_compressed", newExtension: "pdf")
         var mediaBox = doc.page(at: 0).map { CGRect(origin: .zero, size: ConversionEngine.orientedPDFPageSize($0)) }
             ?? CGRect(x: 0, y: 0, width: 612, height: 792)
@@ -141,13 +149,15 @@ enum ToolsEngine {
         }
 
         let colorSpace = CGColorSpaceCreateDeviceRGB()
-        let renderScale: CGFloat = 1.5
+        let desiredScale: CGFloat = 1.5
+        let maxEdge: CGFloat = 4096.0
         let jpegProps: CFDictionary = [kCGImageDestinationLossyCompressionQuality: 0.65] as CFDictionary
 
         for i in 0..<doc.pageCount {
             autoreleasepool {
                 guard let page = doc.page(at: i) else { return }
                 let displaySize = ConversionEngine.orientedPDFPageSize(page)
+                let renderScale = min(desiredScale, maxEdge / max(displaySize.width, displaySize.height, 1))
                 let pageBox = CGRect(origin: .zero, size: displaySize)
                 let pixelW = max(1, Int((displaySize.width * renderScale).rounded()))
                 let pixelH = max(1, Int((displaySize.height * renderScale).rounded()))
@@ -194,6 +204,11 @@ enum ToolsEngine {
             }
         }
         pdfCtx.closePDF()
+        let outBytes = fileSizeBytes(of: dest)
+        if origBytes > 0 && outBytes >= origBytes {
+            try? FileManager.default.removeItem(at: dest)
+            throw ConversionError.ioFailed("PDF is already well compressed (output \(ByteCountFormatter.string(fromByteCount: outBytes, countStyle: .file)) ≥ original \(ByteCountFormatter.string(fromByteCount: origBytes, countStyle: .file)))")
+        }
         return dest
     }
 
@@ -202,7 +217,7 @@ enum ToolsEngine {
             throw ConversionError.missingTool("ffmpeg (brew install ffmpeg)")
         }
         let dest = uniqueOutputURL(for: source, suffix: "_compressed", newExtension: "mp4")
-        let caps = ConversionEngine.ffmpegCapabilities
+        let caps = ConversionEngine.currentFFmpegCapabilities()
         let aacCodec = caps.hasAACAT ? "aac_at" : "aac"
 
         let duration = probeDurationSeconds(source: source)
@@ -256,6 +271,16 @@ enum ToolsEngine {
             durationSeconds: duration,
             onProgress: { fileProgress.update(fraction: $0) }
         )
+        let origBytes = fileSizeBytes(of: source)
+        let outBytes = fileSizeBytes(of: dest)
+        if origBytes > 0 && outBytes >= origBytes {
+            DebugLog.write("compressVideo SW output (\(outBytes)B) >= input (\(origBytes)B); keeping original copy")
+            let fm = FileManager.default
+            let copyDest = uniqueOutputURL(for: source, suffix: "_compressed", newExtension: source.pathExtension.isEmpty ? "mp4" : source.pathExtension)
+            try? fm.removeItem(at: dest)
+            try fm.copyItem(at: source, to: copyDest)
+            return copyDest
+        }
         return dest
     }
 
@@ -264,7 +289,7 @@ enum ToolsEngine {
             throw ConversionError.missingTool("ffmpeg (brew install ffmpeg)")
         }
         let dest = uniqueOutputURL(for: source, suffix: "_compressed", newExtension: "m4a")
-        let aacCodec = ConversionEngine.ffmpegCapabilities.hasAACAT ? "aac_at" : "aac"
+        let aacCodec = ConversionEngine.currentFFmpegCapabilities().hasAACAT ? "aac_at" : "aac"
         let args = [
             "-nostdin", "-loglevel", "error", "-y", "-i", source.path,
             "-vn", "-c:a", aacCodec, "-b:a", "96k",
@@ -405,7 +430,12 @@ enum ToolsEngine {
         let merged = PDFDocument()
         var insertIndex = 0
         for url in pdfs {
-            guard let doc = PDFDocument(url: url) else { continue }
+            guard let doc = PDFDocument(url: url) else {
+                throw ConversionError.ioFailed("Could not open PDF: \(url.lastPathComponent)")
+            }
+            guard !doc.isLocked else {
+                throw ConversionError.ioFailed("PDF is password-protected: \(url.lastPathComponent)")
+            }
             for i in 0..<doc.pageCount {
                 if let page = doc.page(at: i) {
                     merged.insert(page, at: insertIndex)
@@ -426,6 +456,9 @@ enum ToolsEngine {
     static func splitPDF(source: URL) throws -> [URL] {
         guard let doc = PDFDocument(url: source) else {
             throw ConversionError.ioFailed("Could not open PDF: \(source.lastPathComponent)")
+        }
+        guard !doc.isLocked else {
+            throw ConversionError.ioFailed("PDF is password-protected: \(source.lastPathComponent)")
         }
         let baseName = source.deletingPathExtension().lastPathComponent
         let parent = source.deletingLastPathComponent()

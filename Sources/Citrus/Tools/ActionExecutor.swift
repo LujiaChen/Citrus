@@ -75,11 +75,26 @@ enum ActionExecutor {
             FileManager.default.fileExists(atPath: first.path, isDirectory: &isDir)
             let folder = isDir.boolValue ? first : first.deletingLastPathComponent()
             let appName = AppSettings.shared.terminalApp
-            let proc = Process()
-            proc.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-            proc.arguments = ["-a", appName, folder.path]
-            try? proc.run()
-            Feedback.success()
+            guard let appURL = NSWorkspace.shared.urlForApplication(toOpen: folder).flatMap({ _ in
+                let candidates = [
+                    "/System/Applications/Utilities/\(appName).app",
+                    "/Applications/\(appName).app",
+                    "/Applications/Utilities/\(appName).app"
+                ]
+                return candidates.first(where: { FileManager.default.fileExists(atPath: $0) }).map { URL(fileURLWithPath: $0) }
+            }) ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Terminal") else {
+                NativeNotifier.notifyError(title: "Terminal not found", message: "Could not locate \(appName).")
+                return
+            }
+            NSWorkspace.shared.open([folder], withApplicationAt: appURL, configuration: NSWorkspace.OpenConfiguration()) { _, error in
+                DispatchQueue.main.async {
+                    if let error {
+                        NativeNotifier.notifyError(title: "Failed to open \(appName)", message: error.localizedDescription)
+                    } else {
+                        Feedback.success()
+                    }
+                }
+            }
         }
     }
 

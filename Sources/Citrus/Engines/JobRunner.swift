@@ -6,7 +6,9 @@ final class JobRunner {
     static let shared = JobRunner()
 
     func convert(urls: [URL], to target: FileFormat) {
-        let total = urls.count
+        var seen = Set<String>()
+        let uniqueURLs = urls.filter { seen.insert($0.standardizedFileURL.path).inserted }
+        let total = uniqueURLs.count
         guard total > 0 else { return }
 
         let jpegQuality = AppSettings.shared.jpegQuality
@@ -18,7 +20,7 @@ final class JobRunner {
         if target.category == .image {
             maxConcurrency = min(3, total)
         } else if target == .mp4 || target == .mov {
-            maxConcurrency = ConversionEngine.ffmpegCapabilities.hasH264VT ? min(2, total) : 1
+            maxConcurrency = min(2, total)
         } else {
             maxConcurrency = 1
         }
@@ -27,7 +29,14 @@ final class JobRunner {
             var produced: [URL] = []
             var failures: [String] = []
 
-            let reservedPairs: [(source: URL, reserved: URL?)] = urls.map { url in
+            let effectiveConcurrency: Int
+            if target == .mp4 || target == .mov {
+                effectiveConcurrency = ConversionEngine.currentFFmpegCapabilities().hasH264VT ? maxConcurrency : 1
+            } else {
+                effectiveConcurrency = maxConcurrency
+            }
+
+            let reservedPairs: [(source: URL, reserved: URL?)] = uniqueURLs.map { url in
                 let sourceFormat = FileFormat.detect(from: url)
                 let skipPreReserve = (sourceFormat == .pdf && (target == .jpg || target == .png)) || target == .gif
                 if skipPreReserve {
@@ -46,6 +55,12 @@ final class JobRunner {
                           let size = attrs[.size] as? UInt64,
                           size > 0 else {
                         return false
+                    }
+                    if out.pathExtension.lowercased() == "txt" {
+                        guard let text = try? String(contentsOf: out, encoding: .utf8),
+                              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                            return false
+                        }
                     }
                 }
                 return true
@@ -82,31 +97,10 @@ final class JobRunner {
                     }
                 }
 
-                while active < maxConcurrency {
-                    guard let pair = iterator.next() else { break }
-                    let url = pair.source
-                    let reserved = pair.reserved
-                    active += 1
-                    group.addTask {
-                        autoreleasepool {
-                            do {
-                                let result = try ConversionEngine.convert(
-                                    source: url,
-                                    to: target,
-                                    jpegQuality: jpegQuality,
-                                    preserveMetadata: preserveMetadata,
-                                    reservedDestination: reserved
-                                )
-                                if replaceOriginal && outputsAreValid(result.outputURLs) {
-                                    try? FileManager.default.trashItem(at: url, resultingItemURL: nil)
-                                }
-                                return (result.outputURLs, nil)
-                            } catch {
-                                DebugLog.write("Convert failed for \(url.lastPathComponent) -> \(target.label): \(error.localizedDescription)")
-                                return ([], "\(url.lastPathComponent): \(error.localizedDescription)")
-                            }
-                        }
-                    }
+                while active < effectiveConcurrency {
+                    let prev = active
+                    submitNext()
+                    if active == prev { break }
                 }
 
                 while let item = await group.next() {
@@ -130,9 +124,18 @@ final class JobRunner {
                     }
                 } else {
                     DebugLog.write("Batch finished with errors: \(finalFailures.joined(separator: "; "))")
+                    if revealInFinder && !finalProduced.isEmpty {
+                        NSWorkspace.shared.activateFileViewerSelecting(finalProduced)
+                    }
+                    let summary: String
+                    if finalFailures.count == 1 {
+                        summary = finalFailures[0]
+                    } else {
+                        summary = "\(finalFailures.count) failed (\(finalProduced.count) succeeded). First: \(finalFailures[0])"
+                    }
                     NativeNotifier.notifyError(
                         title: "Conversion failed",
-                        message: finalFailures.first ?? "Unknown error"
+                        message: summary
                     )
                 }
             }

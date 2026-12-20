@@ -26,7 +26,7 @@ final class RedactEditorState: ObservableObject {
     @Published var nsImage: NSImage?
     @Published var boxes: [RedactBox] = []
     @Published var detectedTextBoxes: [CGRect] = []
-    @Published var style: RedactStyle = .pixelate
+    @Published var style: RedactStyle = .black
     @Published var isScanningOCR: Bool = false
     @Published var statusMessage: String?
 }
@@ -38,6 +38,7 @@ final class RedactEditorController: NSObject, NSWindowDelegate {
 
     private let state = RedactEditorState()
     private var window: NSWindow?
+    private var scanGeneration: Int = 0
 
     func show(for url: URL) {
         let loadedCG: CGImage?
@@ -115,6 +116,8 @@ final class RedactEditorController: NSObject, NSWindowDelegate {
 
     private func scanOCR() {
         guard let targetURL = state.sourceURL, let cg = state.cgImage, !state.isScanningOCR else { return }
+        scanGeneration += 1
+        let gen = scanGeneration
         state.isScanningOCR = true
         state.statusMessage = "Scanning text with Vision..."
 
@@ -122,6 +125,7 @@ final class RedactEditorController: NSObject, NSWindowDelegate {
             let request = VNRecognizeTextRequest()
             request.recognitionLevel = .accurate
             request.usesLanguageCorrection = true
+            request.automaticallyDetectsLanguage = true
             let handler = VNImageRequestHandler(cgImage: cg, options: [:])
             do {
                 try handler.perform([request])
@@ -136,14 +140,14 @@ final class RedactEditorController: NSObject, NSWindowDelegate {
                     ).insetBy(dx: -0.004, dy: -0.003)
                 }
                 await MainActor.run {
-                    guard self.state.sourceURL == targetURL else { return }
+                    guard self.scanGeneration == gen, self.state.sourceURL == targetURL else { return }
                     self.state.isScanningOCR = false
                     self.state.detectedTextBoxes = rects
                     self.state.statusMessage = rects.isEmpty ? "No text detected" : "Found \(rects.count) text regions — click any to redact"
                 }
             } catch {
                 await MainActor.run {
-                    guard self.state.sourceURL == targetURL else { return }
+                    guard self.scanGeneration == gen, self.state.sourceURL == targetURL else { return }
                     self.state.isScanningOCR = false
                     self.state.statusMessage = "OCR failed: \(error.localizedDescription)"
                 }

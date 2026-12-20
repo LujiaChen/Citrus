@@ -14,8 +14,7 @@ private final class SettingsUIState: ObservableObject {
     @Published var selectedTab: SettingsTab = .general
     @Published var selectedFormat: FileFormat = .jpg
     @Published var searchText: String = ""
-    @Published var compressionStrong: Bool = false
-    @Published var imageSize: ImageSizeOption = .original
+    // Compression settings are persisted in AppSettings.shared.
     @Published var hoveredMatrixID: String?
     @Published var hoveredRow: Int?
     @Published var hoveredCol: Int?
@@ -142,6 +141,24 @@ private enum ImageSizeOption: String, CaseIterable, Identifiable {
     case max1600 = "Max 1600 px"
     case max1280 = "Max 1280 px"
     var id: String { rawValue }
+
+    var maxDim: Int {
+        switch self {
+        case .original: return 0
+        case .max2400: return 2400
+        case .max1600: return 1600
+        case .max1280: return 1280
+        }
+    }
+
+    static func from(maxDim: Int) -> ImageSizeOption {
+        switch maxDim {
+        case 2400: return .max2400
+        case 1600: return .max1600
+        case 1280: return .max1280
+        default: return .original
+        }
+    }
 }
 
 private struct OrangeTintButtonStyle: ButtonStyle {
@@ -707,15 +724,15 @@ struct SettingsView: View {
                     .font(.system(size: 13))
                 HStack(spacing: 0) {
                     Button {
-                        ui.compressionStrong = false
+                        settings.compressionStrong = false
                     } label: {
                         Text("Balanced")
-                            .font(.system(size: 12, weight: !ui.compressionStrong ? .semibold : .regular))
-                            .foregroundStyle(!ui.compressionStrong ? Color.white : Color.primary.opacity(0.85))
+                            .font(.system(size: 12, weight: !settings.compressionStrong ? .semibold : .regular))
+                            .foregroundStyle(!settings.compressionStrong ? Color.white : Color.primary.opacity(0.85))
                             .padding(.horizontal, 12)
                             .frame(height: 22)
                             .background(
-                                !ui.compressionStrong ? segmentedActiveFill : Color.clear,
+                                !settings.compressionStrong ? segmentedActiveFill : Color.clear,
                                 in: RoundedRectangle(cornerRadius: 5.5, style: .continuous)
                             )
                             .contentShape(RoundedRectangle(cornerRadius: 5.5, style: .continuous))
@@ -724,15 +741,15 @@ struct SettingsView: View {
                     .focusEffectDisabled()
 
                     Button {
-                        ui.compressionStrong = true
+                        settings.compressionStrong = true
                     } label: {
                         Text("Strong")
-                            .font(.system(size: 12, weight: ui.compressionStrong ? .semibold : .regular))
-                            .foregroundStyle(ui.compressionStrong ? Color.white : Color.primary.opacity(0.85))
+                            .font(.system(size: 12, weight: settings.compressionStrong ? .semibold : .regular))
+                            .foregroundStyle(settings.compressionStrong ? Color.white : Color.primary.opacity(0.85))
                             .padding(.horizontal, 12)
                             .frame(height: 22)
                             .background(
-                                ui.compressionStrong ? segmentedActiveFill : Color.clear,
+                                settings.compressionStrong ? segmentedActiveFill : Color.clear,
                                 in: RoundedRectangle(cornerRadius: 5.5, style: .continuous)
                             )
                             .contentShape(RoundedRectangle(cornerRadius: 5.5, style: .continuous))
@@ -749,7 +766,10 @@ struct SettingsView: View {
                     .font(.system(size: 13))
                     .fixedSize()
                 OrangeMenuPicker(
-                    selection: $ui.imageSize,
+                    selection: Binding(
+                        get: { ImageSizeOption.from(maxDim: settings.imageSizeMaxDim) },
+                        set: { settings.imageSizeMaxDim = $0.maxDim }
+                    ),
                     options: ImageSizeOption.allCases,
                     label: { $0.rawValue },
                     accent: brandAccent,
@@ -761,8 +781,8 @@ struct SettingsView: View {
             HStack {
                 Spacer()
                 Button("Restore Compression Defaults") {
-                    ui.compressionStrong = false
-                    ui.imageSize = .original
+                    settings.compressionStrong = false
+                    settings.imageSizeMaxDim = 0
                 }
                 .buttonStyle(OrangeTintButtonStyle(accent: brandAccent, isWindowActive: isWindowActive))
                 .focusEffectDisabled()
