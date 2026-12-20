@@ -19,10 +19,20 @@ private final class SettingsUIState: ObservableObject {
     @Published var hoveredMatrixID: String?
     @Published var hoveredRow: Int?
     @Published var hoveredCol: Int?
+
+    func selectTab(_ tab: SettingsTab) {
+        guard tab != selectedTab else { return }
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            selectedTab = tab
+        }
+    }
 }
 
 private struct CitrusCheckboxToggleStyle: ToggleStyle {
     let accent: Color
+    let isWindowActive: Bool
 
     func makeBody(configuration: Configuration) -> some View {
         Button {
@@ -31,7 +41,11 @@ private struct CitrusCheckboxToggleStyle: ToggleStyle {
             HStack(spacing: 8) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 4.5, style: .continuous)
-                        .fill(configuration.isOn ? accent : Color.primary.opacity(0.11))
+                        .fill(
+                            configuration.isOn
+                                ? (isWindowActive ? accent : Color(nsColor: .tertiaryLabelColor))
+                                : Color.primary.opacity(isWindowActive ? 0.11 : 0.09)
+                        )
                         .frame(width: 15, height: 15)
                     if configuration.isOn {
                         Image(systemName: "checkmark")
@@ -50,6 +64,7 @@ private struct CitrusCheckboxToggleStyle: ToggleStyle {
 
 private struct SettingsTabSlider: View {
     @Binding var selectedTab: SettingsTab
+    var onSelect: (SettingsTab) -> Void
     var namespace: Namespace.ID
 
     private let tabs = SettingsTab.allCases
@@ -60,12 +75,12 @@ private struct SettingsTabSlider: View {
             let idx = tabs.firstIndex(of: selectedTab) ?? 0
 
             ZStack(alignment: .leading) {
-                RoundedRectangle(cornerRadius: 7.5, style: .continuous)
-                    .fill(Color.primary.opacity(0.055))
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(Color.primary.opacity(0.075))
 
-                RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
                     .fill(Color(nsColor: .controlBackgroundColor))
-                    .shadow(color: .black.opacity(0.08), radius: 1.2, y: 0.5)
+                    .shadow(color: .black.opacity(0.10), radius: 2, x: 0, y: 1)
                     .frame(width: segW, height: geo.size.height - 4)
                     .offset(x: 2 + CGFloat(idx) * segW)
                     .matchedGeometryEffect(id: "settingsTabSliderThumb", in: namespace)
@@ -74,7 +89,7 @@ private struct SettingsTabSlider: View {
                     ForEach(tabs) { tab in
                         let active = selectedTab == tab
                         Text(tab.rawValue)
-                            .font(.system(size: 12.5, weight: active ? .medium : .regular))
+                            .font(.system(size: 13, weight: active ? .medium : .regular))
                             .foregroundStyle(active ? Color.primary : Color.primary.opacity(0.78))
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .contentShape(Rectangle())
@@ -90,15 +105,13 @@ private struct SettingsTabSlider: View {
                         let newIdx = min(max(Int(clampedX / segW), 0), tabs.count - 1)
                         let target = tabs[newIdx]
                         if target != selectedTab {
-                            withAnimation(.spring(response: 0.24, dampingFraction: 0.85)) {
-                                selectedTab = target
-                            }
+                            onSelect(target)
                         }
                     }
             )
             .focusEffectDisabled()
         }
-        .frame(height: 26)
+        .frame(height: 24)
     }
 }
 
@@ -133,16 +146,20 @@ private enum ImageSizeOption: String, CaseIterable, Identifiable {
 
 private struct OrangeTintButtonStyle: ButtonStyle {
     let accent: Color
+    let isWindowActive: Bool
+
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
+        let fg = isWindowActive ? accent : Color.secondary
+        let bg = isWindowActive
+            ? accent.opacity(configuration.isPressed ? 0.22 : 0.11)
+            : Color.primary.opacity(configuration.isPressed ? 0.13 : 0.07)
+
+        return configuration.label
             .font(.system(size: 11.5, weight: .medium))
-            .foregroundStyle(accent)
+            .foregroundStyle(fg)
             .padding(.horizontal, 10)
             .padding(.vertical, 4)
-            .background(
-                accent.opacity(configuration.isPressed ? 0.20 : 0.10),
-                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-            )
+            .background(bg, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
             .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
     }
 }
@@ -152,27 +169,30 @@ private struct OrangeMenuPicker<Option: Identifiable & Hashable>: View {
     let options: [Option]
     let label: (Option) -> String
     let accent: Color
+    let isWindowActive: Bool
     var expands: Bool = false
 
     var body: some View {
+        let fg = isWindowActive ? accent : Color.secondary
+        let bg = isWindowActive ? accent.opacity(0.11) : Color.primary.opacity(0.07)
+
         // Render the visual pill in pure SwiftUI so AppKit Menu never strips the background.
         // Place a virtually transparent Menu overlay filling the entire pill for native pop-up behavior & full-box hit area.
         HStack(spacing: 10) {
             Text(label(selection.wrappedValue))
                 .font(.system(size: 12.5, weight: .medium))
-                .foregroundStyle(accent)
+                .foregroundStyle(fg)
                 .lineLimit(1)
             if expands {
                 Spacer(minLength: 8)
             }
             Image(systemName: "chevron.up.chevron.down")
                 .font(.system(size: 9.5, weight: .semibold))
-                .foregroundStyle(accent.opacity(0.9))
+                .foregroundStyle(fg.opacity(0.9))
         }
         .padding(.horizontal, 11)
-        .padding(.vertical, 4.5)
-        .frame(maxWidth: expands ? .infinity : nil, alignment: .leading)
-        .background(accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+        .frame(maxWidth: expands ? .infinity : nil, minHeight: expands ? 26 : 24, alignment: .leading)
+        .background(bg, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
         .overlay {
             Menu {
                 ForEach(options) { opt in
@@ -193,200 +213,239 @@ private struct OrangeMenuPicker<Option: Identifiable & Hashable>: View {
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .opacity(0.02)
-            .contentShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             .focusEffectDisabled()
         }
-        .contentShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
     }
 }
 
 struct SettingsView: View {
     @ObservedObject var settings = AppSettings.shared
     @StateObject private var ui = SettingsUIState()
+    @Environment(\.controlActiveState) private var controlActiveState
     @Namespace private var tabNamespace
 
-    private let accent = Color(red: 1.0, green: 0.36, blue: 0.0)
-    private let panelFill = Color.primary.opacity(0.032)
-    private let panelBorder = Color.primary.opacity(0.08)
+    private let brandAccent = Color(red: 247/255, green: 69/255, blue: 1/255) // #F74501
+    private let cardFill = Color.primary.opacity(0.042)
+    private let cardBorder = Color.primary.opacity(0.065)
     private let gridLine = Color.primary.opacity(0.08)
+
+    private var isWindowActive: Bool {
+        controlActiveState == .key || controlActiveState == .active
+    }
+
+    private var effectiveAccent: Color {
+        isWindowActive ? brandAccent : Color(nsColor: .tertiaryLabelColor)
+    }
+
+    private var segmentedActiveFill: Color {
+        isWindowActive ? brandAccent : Color.primary.opacity(0.24)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
-            // Centered compact segmented tab bar matching Tangerine
             SettingsTabSlider(
                 selectedTab: $ui.selectedTab,
+                onSelect: { ui.selectTab($0) },
                 namespace: tabNamespace
             )
-            .padding(.horizontal, 26)
-            .padding(.top, 9)
-            .padding(.bottom, 8)
+            .padding(.horizontal, 27)
+            .padding(.top, 8.5)
+            .padding(.bottom, 10)
 
-            Group {
+            ZStack {
                 switch ui.selectedTab {
-                case .general: generalTab
-                case .formats: formatsTab
-                case .compatibility: compatibilityTab
-                case .about: aboutTab
+                case .general:
+                    generalTab.transition(.identity)
+                case .formats:
+                    formatsTab.transition(.identity)
+                case .compatibility:
+                    compatibilityTab.transition(.identity)
+                case .about:
+                    aboutTab.transition(.identity)
                 }
             }
+            .animation(nil, value: ui.selectedTab)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(width: 520, height: 624)
+        .frame(width: 456, height: 560)
         .background(Color(nsColor: .windowBackgroundColor))
-        .tint(accent)
+        .tint(effectiveAccent)
         .focusEffectDisabled()
     }
 
-    // MARK: - General Tab (unified flat container matching Tangerine)
+    // MARK: - General Tab (1:1 Tangerine order: Appearance top, General below, ScrollView)
 
     private var generalTab: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            VStack(alignment: .leading, spacing: 9) {
-                Text("General")
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(.primary)
-
-                toggleRow("Launch at login", isOn: $settings.launchAtLogin)
-
-                Divider().opacity(0.45)
-
-                toggleRow("Sound feedback", isOn: $settings.soundFeedback)
-                toggleRow("Haptic feedback", isOn: $settings.hapticFeedback)
-                toggleRow("Show results in Finder", isOn: $settings.revealInFinder)
-                VStack(alignment: .leading, spacing: 2) {
-                    toggleRow("Replace original files", isOn: $settings.replaceOriginal)
-                    Text("When turned on, the original moves to the Trash.")
-                        .font(.system(size: 10.5))
+        ScrollView(.vertical, showsIndicators: true) {
+            VStack(alignment: .leading, spacing: 14) {
+                // Appearance section (top, matching Tangerine)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Appearance")
+                        .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(.secondary)
-                        .padding(.leading, 23)
-                }
+                        .padding(.leading, 4)
 
-                Divider().opacity(0.45).padding(.vertical, 1)
-
-                Text("Drag Modifiers")
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(.primary)
-
-                modifierRow("Conversion wheel", selection: $settings.conversionModifier)
-                modifierRow("Tools wheel", selection: $settings.toolsModifier)
-                modifierRow("Actions wheel", selection: $settings.actionsModifier)
-
-                Text("Tap the chosen modifier combination while dragging files.")
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(.secondary)
-
-                Divider().opacity(0.45).padding(.vertical, 1)
-
-                HStack(spacing: 12) {
-                    Text("Float Behaviour")
-                        .font(.system(size: 13))
-                    OrangeMenuPicker(
-                        selection: $settings.floatBehavior,
-                        options: FloatBehavior.allCases,
-                        label: { $0.rawValue },
-                        accent: accent,
-                        expands: false
-                    )
-                    Spacer()
-                }
-
-                Divider().opacity(0.45).padding(.vertical, 1)
-
-                HStack(spacing: 10) {
-                    Text("Terminal app")
-                        .font(.system(size: 13))
-                    Spacer()
-                    Text(settings.terminalApp)
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(.secondary)
-                    Button("Choose…") {
-                        chooseTerminalApp()
-                    }
-                    .buttonStyle(OrangeTintButtonStyle(accent: accent))
-                    .focusEffectDisabled()
-                }
-
-                Divider().opacity(0.45).padding(.vertical, 1)
-
-                Text("Appearance")
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(.primary)
-
-                HStack(spacing: 12) {
-                    Text("Style")
-                        .font(.system(size: 13))
-                    HStack(spacing: 0) {
-                        ForEach(WheelStyle.allCases) { style in
-                            let active = settings.wheelStyle == style
-                            Button {
-                                withAnimation(.easeOut(duration: 0.14)) {
-                                    settings.wheelStyle = style
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(spacing: 12) {
+                            Text("Style")
+                                .font(.system(size: 13))
+                            HStack(spacing: 0) {
+                                ForEach(WheelStyle.allCases) { style in
+                                    let active = settings.wheelStyle == style
+                                    Button {
+                                        settings.wheelStyle = style
+                                    } label: {
+                                        Text(style.rawValue)
+                                            .font(.system(size: 12, weight: active ? .semibold : .regular))
+                                            .foregroundStyle(active ? Color.white : Color.primary.opacity(0.85))
+                                            .padding(.horizontal, 14)
+                                            .padding(.vertical, 4)
+                                            .background(
+                                                active ? segmentedActiveFill : Color.clear,
+                                                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                            )
+                                            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                    }
+                                    .buttonStyle(.plain)
+                                    .focusEffectDisabled()
                                 }
-                            } label: {
-                                Text(style.rawValue)
-                                    .font(.system(size: 12, weight: active ? .semibold : .regular))
-                                    .foregroundStyle(active ? Color.white : Color.primary.opacity(0.85))
-                                    .padding(.horizontal, 14)
-                                    .padding(.vertical, 4)
-                                    .background(
-                                        active ? accent : Color.clear,
-                                        in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    )
-                                    .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                             }
-                            .buttonStyle(.plain)
+                            .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                            Spacer()
+                        }
+
+                        HStack(spacing: 10) {
+                            Text("Wheel Size")
+                                .font(.system(size: 13))
+                            Image(systemName: "circle")
+                                .font(.system(size: 9))
+                                .foregroundStyle(.secondary)
+                            Slider(value: $settings.wheelSize, in: 0.75...2.0, step: 0.05)
+                                .tint(effectiveAccent)
+                                .focusEffectDisabled()
+                            Image(systemName: "circle")
+                                .font(.system(size: 14))
+                                .foregroundStyle(.secondary)
+                            Text("\(Int((settings.wheelSize * 100).rounded()))%")
+                                .font(.system(size: 12))
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                                .frame(width: 38, alignment: .trailing)
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(cardFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(cardBorder, lineWidth: 0.5)
+                    )
+                }
+
+                // General section (below Appearance, single continuous rounded card)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("General")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.leading, 4)
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        toggleRow("Launch at login", isOn: $settings.launchAtLogin)
+
+                        cardDivider
+
+                        toggleRow("Sound feedback", isOn: $settings.soundFeedback)
+                        toggleRow("Haptic feedback", isOn: $settings.hapticFeedback)
+                        toggleRow("Show results in Finder", isOn: $settings.revealInFinder)
+                        VStack(alignment: .leading, spacing: 2) {
+                            toggleRow("Replace original files", isOn: $settings.replaceOriginal)
+                            Text("When turned on, the original moves to the Trash.")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                                .padding(.leading, 23)
+                        }
+
+                        cardDivider
+
+                        Text("Drag Modifiers")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .padding(.bottom, 2)
+
+                        modifierRow("Conversion wheel", selection: $settings.conversionModifier)
+                        modifierRow("Tools wheel", selection: $settings.toolsModifier)
+                        modifierRow("Actions wheel", selection: $settings.actionsModifier)
+
+                        Text("Tap the chosen modifier combination while dragging files.")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .padding(.top, 2)
+
+                        cardDivider
+
+                        HStack(spacing: 12) {
+                            Text("Float Behaviour")
+                                .font(.system(size: 13))
+                            OrangeMenuPicker(
+                                selection: $settings.floatBehavior,
+                                options: FloatBehavior.allCases,
+                                label: { $0.rawValue },
+                                accent: brandAccent,
+                                isWindowActive: isWindowActive,
+                                expands: false
+                            )
+                            Spacer()
+                        }
+
+                        cardDivider
+
+                        HStack(spacing: 10) {
+                            Text("Terminal app")
+                                .font(.system(size: 13))
+                            Spacer()
+                            Text(settings.terminalApp)
+                                .font(.system(size: 13))
+                                .foregroundStyle(.secondary)
+                            Button("Choose…") {
+                                chooseTerminalApp()
+                            }
+                            .buttonStyle(OrangeTintButtonStyle(accent: brandAccent, isWindowActive: isWindowActive))
                             .focusEffectDisabled()
                         }
                     }
-                    .background(Color.primary.opacity(0.09), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(cardFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(cardBorder, lineWidth: 0.5)
+                    )
+                }
+
+                HStack {
                     Spacer()
-                }
-
-                HStack(spacing: 10) {
-                    Text("Wheel Size")
-                        .font(.system(size: 13))
-                    Image(systemName: "circle")
-                        .font(.system(size: 9))
-                        .foregroundStyle(.secondary)
-                    Slider(value: $settings.wheelSize, in: 0.75...2.0, step: 0.05)
-                        .tint(accent)
-                        .focusEffectDisabled()
-                    Image(systemName: "circle")
-                        .font(.system(size: 13))
-                        .foregroundStyle(.secondary)
-                    Text("\(Int((settings.wheelSize * 100).rounded()))%")
-                        .font(.system(size: 11.5, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 40, alignment: .trailing)
+                    Button("Quit Citrus") {
+                        NSApp.terminate(nil)
+                    }
+                    .buttonStyle(OrangeTintButtonStyle(accent: brandAccent, isWindowActive: isWindowActive))
+                    .focusEffectDisabled()
                 }
             }
-            .padding(16)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(panelFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(panelBorder, lineWidth: 0.8)
-            )
-
-            Spacer(minLength: 0)
-
-            HStack {
-                Text("Background mode · Search \"Citrus\" in Spotlight to reopen.")
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Button("Quit Citrus") {
-                    NSApp.terminate(nil)
-                }
-                .controlSize(.small)
-                .focusEffectDisabled()
-            }
-            .padding(.horizontal, 4)
+            .padding(.horizontal, 16)
+            .padding(.top, 4)
+            .padding(.bottom, 16)
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 2)
-        .padding(.bottom, 12)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+
+    private var cardDivider: some View {
+        Rectangle()
+            .fill(Color.primary.opacity(0.11))
+            .frame(height: 0.5)
+            .padding(.vertical, 6)
     }
 
     private func toggleRow(_ title: String, isOn: Binding<Bool>) -> some View {
@@ -394,7 +453,7 @@ struct SettingsView: View {
             Text(title)
                 .font(.system(size: 13))
         }
-        .toggleStyle(CitrusCheckboxToggleStyle(accent: accent))
+        .toggleStyle(CitrusCheckboxToggleStyle(accent: brandAccent, isWindowActive: isWindowActive))
         .focusEffectDisabled()
     }
 
@@ -402,12 +461,13 @@ struct SettingsView: View {
         HStack(spacing: 12) {
             Text(title)
                 .font(.system(size: 13))
-                .frame(width: 148, alignment: .leading)
+                .frame(width: 135, alignment: .leading)
             OrangeMenuPicker(
                 selection: selection,
                 options: ModifierChoice.allCases,
                 label: { $0.symbol },
-                accent: accent,
+                accent: brandAccent,
+                isWindowActive: isWindowActive,
                 expands: true
             )
         }
@@ -428,26 +488,26 @@ struct SettingsView: View {
 
     private var formatsTab: some View {
         HStack(spacing: 0) {
-            // Left format list sidebar
+            // Left format list sidebar (125pt matching Tangerine)
             VStack(spacing: 8) {
-                HStack(spacing: 6) {
+                HStack(spacing: 5) {
                     Image(systemName: "magnifyingglass")
-                        .font(.system(size: 11.5))
+                        .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                     TextField("Search", text: $ui.searchText)
                         .textFieldStyle(.plain)
                         .font(.system(size: 12.5))
                         .focusEffectDisabled()
                 }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 5)
-                .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .padding(.horizontal, 7)
+                .frame(height: 24)
+                .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.8)
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.8)
                 )
-                .padding(.horizontal, 10)
-                .padding(.top, 10)
+                .padding(.horizontal, 8)
+                .padding(.top, 9)
 
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 2) {
@@ -458,32 +518,33 @@ struct SettingsView: View {
                             if !items.isEmpty {
                                 Text(cat.rawValue)
                                     .font(.system(size: 10.5, weight: .medium))
-                                    .foregroundStyle(.secondary.opacity(0.85))
-                                    .padding(.horizontal, 14)
+                                    .foregroundStyle(.primary.opacity(0.5))
+                                    .padding(.horizontal, 12)
                                     .padding(.top, 8)
                                     .padding(.bottom, 2)
                                 ForEach(items) { fmt in
                                     let isSelected = ui.selectedFormat == fmt
+                                    let selectedFill = isWindowActive ? brandAccent.opacity(0.18) : Color.primary.opacity(0.10)
                                     Button {
                                         ui.selectedFormat = fmt
                                     } label: {
                                         HStack {
                                             Text(fmt.label)
                                                 .font(.system(size: 12.5, weight: isSelected ? .medium : .regular))
-                                                .foregroundStyle(isSelected ? Color.primary : Color.primary.opacity(0.68))
+                                                .foregroundStyle(isSelected ? Color.primary : Color.primary.opacity(0.80))
                                             Spacer()
                                         }
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 5)
+                                        .padding(.horizontal, 9)
+                                        .frame(height: 26)
                                         .background(
-                                            isSelected ? accent.opacity(0.20) : Color.clear,
-                                            in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                            isSelected ? selectedFill : Color.clear,
+                                            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
                                         )
-                                        .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                        .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                                     }
                                     .buttonStyle(.plain)
                                     .focusEffectDisabled()
-                                    .padding(.horizontal, 8)
+                                    .padding(.horizontal, 6)
                                 }
                             }
                         }
@@ -491,24 +552,26 @@ struct SettingsView: View {
                     .padding(.bottom, 10)
                 }
             }
-            .frame(width: 132)
+            .frame(width: 125)
 
-            Divider().opacity(0.55)
+            Rectangle()
+                .fill(Color.primary.opacity(0.12))
+                .frame(width: 0.5)
 
             // Right detail pane
-            VStack(alignment: .leading, spacing: 14) {
-                VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
                     Text("\(ui.selectedFormat.label) Settings")
-                        .font(.system(size: 17.5, weight: .bold))
+                        .font(.system(size: 16, weight: .bold))
 
                     let targets = ConversionMatrix.targets(for: ui.selectedFormat)
                     if targets.isEmpty {
                         Text("Input format ready for Phase 3 (LibreOffice / Pandoc / unar).")
-                            .font(.system(size: 11.5))
+                            .font(.system(size: 11))
                             .foregroundStyle(.secondary)
                     } else {
                         Text("Input and output format. Converts to \(targets.map(\.label).joined(separator: ", ")).")
-                            .font(.system(size: 11.5))
+                            .font(.system(size: 11))
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -517,7 +580,7 @@ struct SettingsView: View {
                 let isRasterWithCompression = isLossy || [.png, .tiff].contains(ui.selectedFormat)
 
                 if isRasterWithCompression {
-                    VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 11) {
                         Text("Conversion Settings")
                             .font(.system(size: 13, weight: .semibold))
 
@@ -532,7 +595,8 @@ struct SettingsView: View {
                                     ),
                                     options: QualityPreset.allCases,
                                     label: { $0.rawValue },
-                                    accent: accent
+                                    accent: brandAccent,
+                                    isWindowActive: isWindowActive
                                 )
                                 Spacer()
                             }
@@ -548,12 +612,15 @@ struct SettingsView: View {
                                 }
                                 settings.preserveMetadata = true
                             }
-                            .buttonStyle(OrangeTintButtonStyle(accent: accent))
+                            .buttonStyle(OrangeTintButtonStyle(accent: brandAccent, isWindowActive: isWindowActive))
                             .focusEffectDisabled()
                         }
                     }
 
-                    Divider().opacity(0.55)
+                    Rectangle()
+                        .fill(Color.primary.opacity(0.11))
+                        .frame(height: 0.5)
+                        .padding(.vertical, 2)
 
                     imageCompressionSection
                 } else {
@@ -568,22 +635,21 @@ struct SettingsView: View {
 
                 Spacer()
             }
-            .padding(18)
+            .padding(16)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .background(panelFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .background(cardFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(panelBorder, lineWidth: 0.8)
+                .strokeBorder(cardBorder, lineWidth: 0.5)
         )
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .padding(.horizontal, 16)
-        .padding(.top, 2)
         .padding(.bottom, 16)
     }
 
     private var imageCompressionSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 11) {
             Text("Image Compression")
                 .font(.system(size: 13, weight: .semibold))
 
@@ -595,15 +661,15 @@ struct SettingsView: View {
                         ui.compressionStrong = false
                     } label: {
                         Text("Balanced")
-                            .font(.system(size: 12.5, weight: !ui.compressionStrong ? .semibold : .regular))
+                            .font(.system(size: 12, weight: !ui.compressionStrong ? .semibold : .regular))
                             .foregroundStyle(!ui.compressionStrong ? Color.white : Color.primary.opacity(0.85))
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 5)
+                            .padding(.horizontal, 12)
+                            .frame(height: 22)
                             .background(
-                                !ui.compressionStrong ? accent : Color.clear,
-                                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                !ui.compressionStrong ? segmentedActiveFill : Color.clear,
+                                in: RoundedRectangle(cornerRadius: 5.5, style: .continuous)
                             )
-                            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .contentShape(RoundedRectangle(cornerRadius: 5.5, style: .continuous))
                     }
                     .buttonStyle(.plain)
                     .focusEffectDisabled()
@@ -612,20 +678,20 @@ struct SettingsView: View {
                         ui.compressionStrong = true
                     } label: {
                         Text("Strong")
-                            .font(.system(size: 12.5, weight: ui.compressionStrong ? .semibold : .regular))
+                            .font(.system(size: 12, weight: ui.compressionStrong ? .semibold : .regular))
                             .foregroundStyle(ui.compressionStrong ? Color.white : Color.primary.opacity(0.85))
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 5)
+                            .padding(.horizontal, 12)
+                            .frame(height: 22)
                             .background(
-                                ui.compressionStrong ? accent : Color.clear,
-                                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                ui.compressionStrong ? segmentedActiveFill : Color.clear,
+                                in: RoundedRectangle(cornerRadius: 5.5, style: .continuous)
                             )
-                            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .contentShape(RoundedRectangle(cornerRadius: 5.5, style: .continuous))
                     }
                     .buttonStyle(.plain)
                     .focusEffectDisabled()
                 }
-                .background(Color.primary.opacity(0.10), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .background(Color.primary.opacity(0.10), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                 Spacer()
             }
 
@@ -636,7 +702,8 @@ struct SettingsView: View {
                     selection: $ui.imageSize,
                     options: ImageSizeOption.allCases,
                     label: { $0.rawValue },
-                    accent: accent
+                    accent: brandAccent,
+                    isWindowActive: isWindowActive
                 )
                 Spacer()
             }
@@ -647,13 +714,13 @@ struct SettingsView: View {
                     ui.compressionStrong = false
                     ui.imageSize = .original
                 }
-                .buttonStyle(OrangeTintButtonStyle(accent: accent))
+                .buttonStyle(OrangeTintButtonStyle(accent: brandAccent, isWindowActive: isWindowActive))
                 .focusEffectDisabled()
             }
         }
     }
 
-    // MARK: - Compatibility Tab (unified container + grid borders + crosshair hover highlight)
+    // MARK: - Compatibility Tab (subtle Tangerine header-only crosshair highlight)
 
     private var compatibilityTab: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -666,16 +733,17 @@ struct SettingsView: View {
                     .foregroundStyle(.primary)
             }
             .padding(.horizontal, 20)
-            .padding(.top, 2)
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    matrixTable("Images", icon: "photo.on.rectangle.angled", sources: [.jpg, .png, .webp, .heic, .tiff, .svg, .avif, .gif], targets: [.jpg, .png, .webp, .heic, .tiff, .avif, .gif, .pdf])
+                    matrixTable("Images", icon: "photo.on.rectangle", sources: [.jpg, .png, .webp, .heic, .tiff, .svg, .avif, .gif], targets: [.jpg, .png, .webp, .heic, .tiff, .avif, .gif, .pdf])
                     matrixTable("Video", icon: "film", sources: [.mp4, .mov, .mkv, .webm], targets: [.mp4, .mov, .mkv, .webm, .gif, .mp3])
                     matrixTable("Audio", icon: "waveform", sources: [.mp3, .m4a, .wav, .flac, .ogg, .opus], targets: [.mp3, .m4a, .wav, .flac, .ogg, .opus])
                     matrixTable("Subtitles", icon: "captions.bubble", sources: [.srt, .vtt], targets: [.srt, .vtt, .txt])
 
-                    Divider().opacity(0.45)
+                    Rectangle()
+                        .fill(Color.primary.opacity(0.11))
+                        .frame(height: 0.5)
 
                     VStack(alignment: .leading, spacing: 5) {
                         Text("Local Engines")
@@ -691,10 +759,10 @@ struct SettingsView: View {
                 }
                 .padding(14)
             }
-            .background(panelFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .background(cardFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(panelBorder, lineWidth: 0.8)
+                    .strokeBorder(cardBorder, lineWidth: 0.5)
             )
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             .padding(.horizontal, 16)
@@ -726,79 +794,74 @@ struct SettingsView: View {
         let isTableHovered = ui.hoveredMatrixID == title
 
         return VStack(alignment: .leading, spacing: 7) {
-            Label(title, systemImage: icon)
-                .font(.system(size: 12.5, weight: .semibold))
-                .foregroundStyle(.primary)
-                .padding(.leading, 2)
+            Label {
+                Text(title)
+                    .font(.system(size: 13, weight: .semibold))
+            } icon: {
+                Image(systemName: icon)
+                    .font(.system(size: 13, weight: .medium))
+            }
+            .foregroundStyle(.primary)
+            .padding(.leading, 2)
 
             VStack(spacing: 0) {
                 // Header row
                 HStack(spacing: 0) {
                     Image(systemName: "arrow.turn.up.right")
-                        .font(.system(size: 9.5, weight: .medium))
+                        .font(.system(size: 10, weight: .medium))
                         .foregroundStyle(.secondary)
-                        .frame(width: 48, height: 25)
-                        .background(Color.primary.opacity(0.04))
+                        .frame(width: 44, height: 25)
+                        .background(Color.primary.opacity(0.03))
 
                     ForEach(Array(targets.enumerated()), id: \.element.id) { colIdx, t in
                         let colActive = isTableHovered && ui.hoveredCol == colIdx
                         Rectangle()
                             .fill(gridLine)
-                            .frame(width: 0.6, height: 25)
+                            .frame(width: 0.5, height: 25)
                         Text(t.label)
-                            .font(.system(size: 9.5, weight: colActive ? .bold : .semibold))
-                            .foregroundStyle(colActive ? accent : Color.primary.opacity(0.62))
+                            .font(.system(size: 10, weight: colActive ? .semibold : .medium))
+                            .foregroundStyle(colActive ? (isWindowActive ? brandAccent : Color.primary.opacity(0.75)) : Color.secondary)
                             .frame(maxWidth: .infinity, minHeight: 25)
-                            .background(colActive ? accent.opacity(0.16) : Color.primary.opacity(0.04))
+                            .background(colActive ? brandAccent.opacity(0.14) : Color.primary.opacity(0.03))
                     }
                 }
 
-                // Data rows
+                // Data rows — clean body matching Tangerine (highlight ONLY row/col headers)
                 ForEach(Array(sources.enumerated()), id: \.element.id) { rowIdx, s in
                     Rectangle()
                         .fill(gridLine)
-                        .frame(height: 0.6)
+                        .frame(height: 0.5)
 
                     let rowActive = isTableHovered && ui.hoveredRow == rowIdx
 
                     HStack(spacing: 0) {
                         Text(s.label)
-                            .font(.system(size: 9.5, weight: rowActive ? .bold : .semibold))
-                            .foregroundStyle(rowActive ? accent : Color.primary.opacity(0.62))
-                            .frame(width: 48, height: 25)
-                            .background(rowActive ? accent.opacity(0.16) : Color.primary.opacity(0.03))
+                            .font(.system(size: 10, weight: rowActive ? .semibold : .medium))
+                            .foregroundStyle(rowActive ? (isWindowActive ? brandAccent : Color.primary.opacity(0.75)) : Color.secondary)
+                            .frame(width: 44, height: 23)
+                            .background(rowActive ? brandAccent.opacity(0.14) : Color.primary.opacity(0.025))
 
                         ForEach(Array(targets.enumerated()), id: \.element.id) { colIdx, t in
-                            let colActive = isTableHovered && ui.hoveredCol == colIdx
-                            let isExact = rowActive && colActive
-
-                            let cellBg: Color = {
-                                if isExact { return accent.opacity(0.22) }
-                                if rowActive || colActive { return accent.opacity(0.085) }
-                                return Color.clear
-                            }()
-
                             Rectangle()
                                 .fill(gridLine)
-                                .frame(width: 0.6, height: 25)
+                                .frame(width: 0.5, height: 23)
 
                             Group {
                                 if s == t {
                                     Text("–")
                                         .font(.system(size: 10))
-                                        .foregroundStyle(isExact ? accent : Color.primary.opacity(0.18))
+                                        .foregroundStyle(Color.primary.opacity(0.20))
                                 } else if ConversionMatrix.isImplemented(from: s, to: t) {
                                     Image(systemName: "checkmark")
-                                        .font(.system(size: 9, weight: isExact ? .bold : .semibold))
-                                        .foregroundStyle(isExact ? accent : Color.primary.opacity(rowActive || colActive ? 0.92 : 0.70))
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .foregroundStyle(Color.primary.opacity(0.65))
                                 } else {
                                     Text("–")
                                         .font(.system(size: 10))
-                                        .foregroundStyle(isExact ? accent : Color.primary.opacity(0.18))
+                                        .foregroundStyle(Color.primary.opacity(0.20))
                                 }
                             }
-                            .frame(maxWidth: .infinity, minHeight: 25)
-                            .background(cellBg)
+                            .frame(maxWidth: .infinity, minHeight: 23)
                             .contentShape(Rectangle())
                             .onHover { hovering in
                                 if hovering {
@@ -811,11 +874,11 @@ struct SettingsView: View {
                     }
                 }
             }
-            .background(Color(nsColor: .controlBackgroundColor).opacity(0.55))
+            .background(Color(nsColor: .controlBackgroundColor).opacity(0.60))
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.8)
+                    .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.8)
             )
             .onHover { hovering in
                 if !hovering && ui.hoveredMatrixID == title {
@@ -830,10 +893,10 @@ struct SettingsView: View {
     // MARK: - About Tab
 
     private var aboutTab: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 0) {
             Spacer()
             ZStack {
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
                     .fill(
                         LinearGradient(
                             colors: [Color(red: 1.0, green: 0.50, blue: 0.22), Color(red: 0.92, green: 0.34, blue: 0.12)],
@@ -846,24 +909,26 @@ struct SettingsView: View {
                     .font(.system(size: 34))
                     .foregroundStyle(.white)
             }
-            .shadow(color: accent.opacity(0.28), radius: 12, y: 5)
+            .shadow(color: brandAccent.opacity(0.26), radius: 10, y: 4)
 
             Text("Citrus")
-                .font(.system(size: 20, weight: .bold, design: .rounded))
+                .font(.system(size: 16, weight: .semibold))
+                .padding(.top, 14)
             Text("Version \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.2")")
                 .font(.system(size: 11.5))
                 .foregroundStyle(.secondary)
+                .padding(.top, 5)
             Text("Silent background file converter.\nReopen anytime from Spotlight.")
                 .font(.system(size: 11.5))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
-                .padding(.top, 2)
+                .padding(.top, 16)
             Button("Quit Citrus") {
                 NSApp.terminate(nil)
             }
-            .controlSize(.small)
+            .buttonStyle(OrangeTintButtonStyle(accent: brandAccent, isWindowActive: isWindowActive))
             .focusEffectDisabled()
-            .padding(.top, 6)
+            .padding(.top, 14)
             Spacer()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
