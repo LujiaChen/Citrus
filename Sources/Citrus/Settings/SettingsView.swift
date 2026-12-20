@@ -16,6 +16,9 @@ private final class SettingsUIState: ObservableObject {
     @Published var searchText: String = ""
     @Published var compressionStrong: Bool = false
     @Published var imageSize: ImageSizeOption = .original
+    @Published var hoveredMatrixID: String?
+    @Published var hoveredRow: Int?
+    @Published var hoveredCol: Int?
 }
 
 private struct CitrusCheckboxToggleStyle: ToggleStyle {
@@ -28,7 +31,7 @@ private struct CitrusCheckboxToggleStyle: ToggleStyle {
             HStack(spacing: 8) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 4.5, style: .continuous)
-                        .fill(configuration.isOn ? accent : Color.primary.opacity(0.12))
+                        .fill(configuration.isOn ? accent : Color.primary.opacity(0.11))
                         .frame(width: 15, height: 15)
                     if configuration.isOn {
                         Image(systemName: "checkmark")
@@ -57,12 +60,12 @@ private struct SettingsTabSlider: View {
             let idx = tabs.firstIndex(of: selectedTab) ?? 0
 
             ZStack(alignment: .leading) {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color.primary.opacity(0.06))
+                RoundedRectangle(cornerRadius: 7.5, style: .continuous)
+                    .fill(Color.primary.opacity(0.055))
 
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                RoundedRectangle(cornerRadius: 5.5, style: .continuous)
                     .fill(Color(nsColor: .controlBackgroundColor))
-                    .shadow(color: .black.opacity(0.09), radius: 1.5, y: 0.5)
+                    .shadow(color: .black.opacity(0.08), radius: 1.2, y: 0.5)
                     .frame(width: segW, height: geo.size.height - 4)
                     .offset(x: 2 + CGFloat(idx) * segW)
                     .matchedGeometryEffect(id: "settingsTabSliderThumb", in: namespace)
@@ -71,8 +74,8 @@ private struct SettingsTabSlider: View {
                     ForEach(tabs) { tab in
                         let active = selectedTab == tab
                         Text(tab.rawValue)
-                            .font(.system(size: 12.5, weight: active ? .semibold : .regular))
-                            .foregroundStyle(active ? Color.primary : Color.primary.opacity(0.75))
+                            .font(.system(size: 12.5, weight: active ? .medium : .regular))
+                            .foregroundStyle(active ? Color.primary : Color.primary.opacity(0.78))
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .contentShape(Rectangle())
                     }
@@ -95,7 +98,7 @@ private struct SettingsTabSlider: View {
             )
             .focusEffectDisabled()
         }
-        .frame(height: 28)
+        .frame(height: 26)
     }
 }
 
@@ -132,12 +135,12 @@ private struct OrangeTintButtonStyle: ButtonStyle {
     let accent: Color
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 12, weight: .medium))
+            .font(.system(size: 11.5, weight: .medium))
             .foregroundStyle(accent)
             .padding(.horizontal, 10)
             .padding(.vertical, 4)
             .background(
-                accent.opacity(configuration.isPressed ? 0.22 : 0.12),
+                accent.opacity(configuration.isPressed ? 0.20 : 0.10),
                 in: RoundedRectangle(cornerRadius: 6, style: .continuous)
             )
             .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
@@ -149,40 +152,51 @@ private struct OrangeMenuPicker<Option: Identifiable & Hashable>: View {
     let options: [Option]
     let label: (Option) -> String
     let accent: Color
+    var expands: Bool = false
 
     var body: some View {
-        Menu {
-            ForEach(options) { opt in
-                Button {
-                    selection.wrappedValue = opt
-                } label: {
-                    if selection.wrappedValue == opt {
-                        Label(label(opt), systemImage: "checkmark")
-                    } else {
-                        Text(label(opt))
+        // Render the visual pill in pure SwiftUI so AppKit Menu never strips the background.
+        // Place a virtually transparent Menu overlay filling the entire pill for native pop-up behavior & full-box hit area.
+        HStack(spacing: 10) {
+            Text(label(selection.wrappedValue))
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(accent)
+                .lineLimit(1)
+            if expands {
+                Spacer(minLength: 8)
+            }
+            Image(systemName: "chevron.up.chevron.down")
+                .font(.system(size: 9.5, weight: .semibold))
+                .foregroundStyle(accent.opacity(0.9))
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 4.5)
+        .frame(maxWidth: expands ? .infinity : nil, alignment: .leading)
+        .background(accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+        .overlay {
+            Menu {
+                ForEach(options) { opt in
+                    Button {
+                        selection.wrappedValue = opt
+                    } label: {
+                        if selection.wrappedValue == opt {
+                            Label(label(opt), systemImage: "checkmark")
+                        } else {
+                            Text(label(opt))
+                        }
                     }
                 }
+            } label: {
+                Color.clear
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-        } label: {
-            HStack(spacing: 8) {
-                Text(label(selection.wrappedValue))
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(accent)
-                    .lineLimit(1)
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(accent.opacity(0.9))
-            }
-            .padding(.horizontal, 11)
-            .padding(.vertical, 5)
-            .background(accent.opacity(0.11), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .opacity(0.02)
+            .contentShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+            .focusEffectDisabled()
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-        .focusEffectDisabled()
+        .contentShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
     }
 }
 
@@ -192,18 +206,19 @@ struct SettingsView: View {
     @Namespace private var tabNamespace
 
     private let accent = Color(red: 1.0, green: 0.36, blue: 0.0)
-    private let cardFill = Color.primary.opacity(0.05)
-    private let borderSubtle = Color.primary.opacity(0.07)
+    private let panelFill = Color.primary.opacity(0.032)
+    private let panelBorder = Color.primary.opacity(0.08)
+    private let gridLine = Color.primary.opacity(0.08)
 
     var body: some View {
         VStack(spacing: 0) {
-            // Sliding Liquid Glass tab bar (click or drag across tabs, zero focus border)
+            // Centered compact segmented tab bar matching Tangerine
             SettingsTabSlider(
                 selectedTab: $ui.selectedTab,
                 namespace: tabNamespace
             )
-            .padding(.horizontal, 18)
-            .padding(.top, 10)
+            .padding(.horizontal, 26)
+            .padding(.top, 9)
             .padding(.bottom, 8)
 
             Group {
@@ -222,162 +237,156 @@ struct SettingsView: View {
         .focusEffectDisabled()
     }
 
-    // MARK: - General Tab (fits cleanly without scrolling)
+    // MARK: - General Tab (unified flat container matching Tangerine)
 
     private var generalTab: some View {
         VStack(alignment: .leading, spacing: 8) {
-            sectionHeader("Appearance")
-            card(spacing: 9) {
-                    HStack(spacing: 12) {
-                        Text("Style")
-                            .font(.system(size: 13))
-                        HStack(spacing: 2) {
-                            ForEach(WheelStyle.allCases) { style in
-                                let active = settings.wheelStyle == style
-                                Button {
-                                    withAnimation(.easeOut(duration: 0.14)) {
-                                        settings.wheelStyle = style
-                                    }
-                                } label: {
-                                    Text(style.rawValue)
-                                        .font(.system(size: 12.5, weight: active ? .semibold : .regular))
-                                        .foregroundStyle(active ? Color.white : Color.primary.opacity(0.85))
-                                        .padding(.horizontal, 14)
-                                        .padding(.vertical, 4)
-                                        .background(
-                                            active ? accent : Color.clear,
-                                            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                        )
-                                        .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                                }
-                                .buttonStyle(.plain)
-                                .focusEffectDisabled()
-                            }
-                        }
-                        .padding(2)
-                        .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        Spacer()
-                    }
+            VStack(alignment: .leading, spacing: 9) {
+                Text("General")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(.primary)
 
-                    HStack(spacing: 10) {
-                        Text("Wheel Size")
-                            .font(.system(size: 13))
-                        Image(systemName: "circle")
-                            .font(.system(size: 9))
-                            .foregroundStyle(.secondary)
-                        Slider(value: $settings.wheelSize, in: 0.75...2.0, step: 0.05)
-                            .tint(accent)
-                            .focusEffectDisabled()
-                        Image(systemName: "circle")
-                            .font(.system(size: 14))
-                            .foregroundStyle(.secondary)
-                        Text("\(Int((settings.wheelSize * 100).rounded()))%")
-                            .font(.system(size: 12, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 42, alignment: .trailing)
-                    }
-                }
+                toggleRow("Launch at login", isOn: $settings.launchAtLogin)
 
-                sectionHeader("General")
-                card(spacing: 7) {
-                    toggleRow("Launch at login", isOn: $settings.launchAtLogin)
-                    Divider().opacity(0.45)
-                    toggleRow("Sound feedback", isOn: $settings.soundFeedback)
-                    toggleRow("Haptic feedback", isOn: $settings.hapticFeedback)
-                    toggleRow("Show results in Finder", isOn: $settings.revealInFinder)
-                    VStack(alignment: .leading, spacing: 2) {
-                        toggleRow("Replace original files", isOn: $settings.replaceOriginal)
-                        Text("When turned on, the original moves to the Trash.")
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(.secondary)
-                            .padding(.leading, 23)
-                    }
+                Divider().opacity(0.45)
 
-                    Divider().opacity(0.45).padding(.vertical, 1)
-
-                    Text("Drag Modifiers")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.primary.opacity(0.9))
-                    modifierRow("Conversion wheel", selection: $settings.conversionModifier)
-                    modifierRow("Tools wheel", selection: $settings.toolsModifier)
-                    modifierRow("Actions wheel", selection: $settings.actionsModifier)
-                    Text("Tap the chosen modifier combination while dragging files.")
+                toggleRow("Sound feedback", isOn: $settings.soundFeedback)
+                toggleRow("Haptic feedback", isOn: $settings.hapticFeedback)
+                toggleRow("Show results in Finder", isOn: $settings.revealInFinder)
+                VStack(alignment: .leading, spacing: 2) {
+                    toggleRow("Replace original files", isOn: $settings.replaceOriginal)
+                    Text("When turned on, the original moves to the Trash.")
                         .font(.system(size: 10.5))
                         .foregroundStyle(.secondary)
-
-                    Divider().opacity(0.45).padding(.vertical, 1)
-
-                    HStack(spacing: 12) {
-                        Text("Float Behaviour")
-                            .font(.system(size: 13))
-                            .frame(width: 155, alignment: .leading)
-                        Picker("", selection: $settings.floatBehavior) {
-                            ForEach(FloatBehavior.allCases) { b in
-                                Text(b.rawValue).tag(b)
-                            }
-                        }
-                        .labelsHidden()
-                        .tint(accent)
-                        .frame(maxWidth: .infinity)
-                        .focusEffectDisabled()
-                    }
-                    HStack(spacing: 12) {
-                        Text("Terminal app")
-                            .font(.system(size: 13))
-                            .frame(width: 155, alignment: .leading)
-                        Text(settings.terminalApp)
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Button("Choose…") {
-                            chooseTerminalApp()
-                        }
-                        .controlSize(.small)
-                        .focusEffectDisabled()
-                    }
+                        .padding(.leading, 23)
                 }
 
-                Spacer(minLength: 0)
+                Divider().opacity(0.45).padding(.vertical, 1)
 
-                HStack {
-                    Text("Background mode · Search \"Citrus\" in Spotlight to reopen.")
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(.secondary)
+                Text("Drag Modifiers")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(.primary)
+
+                modifierRow("Conversion wheel", selection: $settings.conversionModifier)
+                modifierRow("Tools wheel", selection: $settings.toolsModifier)
+                modifierRow("Actions wheel", selection: $settings.actionsModifier)
+
+                Text("Tap the chosen modifier combination while dragging files.")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+
+                Divider().opacity(0.45).padding(.vertical, 1)
+
+                HStack(spacing: 12) {
+                    Text("Float Behaviour")
+                        .font(.system(size: 13))
+                    OrangeMenuPicker(
+                        selection: $settings.floatBehavior,
+                        options: FloatBehavior.allCases,
+                        label: { $0.rawValue },
+                        accent: accent,
+                        expands: false
+                    )
                     Spacer()
-                    Button("Quit Citrus") {
-                        NSApp.terminate(nil)
+                }
+
+                Divider().opacity(0.45).padding(.vertical, 1)
+
+                HStack(spacing: 10) {
+                    Text("Terminal app")
+                        .font(.system(size: 13))
+                    Spacer()
+                    Text(settings.terminalApp)
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(.secondary)
+                    Button("Choose…") {
+                        chooseTerminalApp()
                     }
-                    .controlSize(.small)
+                    .buttonStyle(OrangeTintButtonStyle(accent: accent))
                     .focusEffectDisabled()
                 }
-                .padding(.horizontal, 2)
+
+                Divider().opacity(0.45).padding(.vertical, 1)
+
+                Text("Appearance")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(.primary)
+
+                HStack(spacing: 12) {
+                    Text("Style")
+                        .font(.system(size: 13))
+                    HStack(spacing: 0) {
+                        ForEach(WheelStyle.allCases) { style in
+                            let active = settings.wheelStyle == style
+                            Button {
+                                withAnimation(.easeOut(duration: 0.14)) {
+                                    settings.wheelStyle = style
+                                }
+                            } label: {
+                                Text(style.rawValue)
+                                    .font(.system(size: 12, weight: active ? .semibold : .regular))
+                                    .foregroundStyle(active ? Color.white : Color.primary.opacity(0.85))
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 4)
+                                    .background(
+                                        active ? accent : Color.clear,
+                                        in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    )
+                                    .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                            .focusEffectDisabled()
+                        }
+                    }
+                    .background(Color.primary.opacity(0.09), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    Spacer()
+                }
+
+                HStack(spacing: 10) {
+                    Text("Wheel Size")
+                        .font(.system(size: 13))
+                    Image(systemName: "circle")
+                        .font(.system(size: 9))
+                        .foregroundStyle(.secondary)
+                    Slider(value: $settings.wheelSize, in: 0.75...2.0, step: 0.05)
+                        .tint(accent)
+                        .focusEffectDisabled()
+                    Image(systemName: "circle")
+                        .font(.system(size: 13))
+                        .foregroundStyle(.secondary)
+                    Text("\(Int((settings.wheelSize * 100).rounded()))%")
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 40, alignment: .trailing)
+                }
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(panelFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(panelBorder, lineWidth: 0.8)
+            )
+
+            Spacer(minLength: 0)
+
+            HStack {
+                Text("Background mode · Search \"Citrus\" in Spotlight to reopen.")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("Quit Citrus") {
+                    NSApp.terminate(nil)
+                }
+                .controlSize(.small)
+                .focusEffectDisabled()
+            }
+            .padding(.horizontal, 4)
         }
-        .padding(.horizontal, 18)
+        .padding(.horizontal, 16)
         .padding(.top, 2)
         .padding(.bottom, 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-    }
-
-    private func sectionHeader(_ text: String) -> some View {
-        Text(text)
-            .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(.primary.opacity(0.85))
-            .padding(.leading, 4)
-            .padding(.top, 2)
-    }
-
-    private func card<Content: View>(spacing: CGFloat = 10, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: spacing) {
-            content()
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 11)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(cardFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(borderSubtle, lineWidth: 0.7)
-        )
     }
 
     private func toggleRow(_ title: String, isOn: Binding<Bool>) -> some View {
@@ -393,16 +402,14 @@ struct SettingsView: View {
         HStack(spacing: 12) {
             Text(title)
                 .font(.system(size: 13))
-                .frame(width: 155, alignment: .leading)
-            Picker("", selection: selection) {
-                ForEach(ModifierChoice.allCases) { choice in
-                    Text(choice.symbol).tag(choice)
-                }
-            }
-            .labelsHidden()
-            .tint(accent)
-            .frame(maxWidth: .infinity)
-            .focusEffectDisabled()
+                .frame(width: 148, alignment: .leading)
+            OrangeMenuPicker(
+                selection: selection,
+                options: ModifierChoice.allCases,
+                label: { $0.symbol },
+                accent: accent,
+                expands: true
+            )
         }
     }
 
@@ -417,7 +424,7 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: - Formats Tab (1:1 Tangerine inset rounded container, clean divider-separated detail pane)
+    // MARK: - Formats Tab (1:1 Tangerine inset rounded container)
 
     private var formatsTab: some View {
         HStack(spacing: 0) {
@@ -450,8 +457,8 @@ struct SettingsView: View {
                             }
                             if !items.isEmpty {
                                 Text(cat.rawValue)
-                                    .font(.system(size: 11, weight: .medium))
-                                    .foregroundStyle(.secondary)
+                                    .font(.system(size: 10.5, weight: .medium))
+                                    .foregroundStyle(.secondary.opacity(0.85))
                                     .padding(.horizontal, 14)
                                     .padding(.top, 8)
                                     .padding(.bottom, 2)
@@ -463,7 +470,7 @@ struct SettingsView: View {
                                         HStack {
                                             Text(fmt.label)
                                                 .font(.system(size: 12.5, weight: isSelected ? .medium : .regular))
-                                                .foregroundStyle(isSelected ? Color.primary : Color.primary.opacity(0.84))
+                                                .foregroundStyle(isSelected ? Color.primary : Color.primary.opacity(0.68))
                                             Spacer()
                                         }
                                         .padding(.horizontal, 10)
@@ -488,7 +495,7 @@ struct SettingsView: View {
 
             Divider().opacity(0.55)
 
-            // Right detail pane (flat divider-separated layout matching Tangerine)
+            // Right detail pane
             VStack(alignment: .leading, spacing: 14) {
                 VStack(alignment: .leading, spacing: 5) {
                     Text("\(ui.selectedFormat.label) Settings")
@@ -506,24 +513,29 @@ struct SettingsView: View {
                     }
                 }
 
-                if [.jpg, .heic, .webp, .avif].contains(ui.selectedFormat) {
+                let isLossy = [.jpg, .heic, .webp, .avif].contains(ui.selectedFormat)
+                let isRasterWithCompression = isLossy || [.png, .tiff].contains(ui.selectedFormat)
+
+                if isRasterWithCompression {
                     VStack(alignment: .leading, spacing: 12) {
                         Text("Conversion Settings")
                             .font(.system(size: 13, weight: .semibold))
 
-                        HStack(spacing: 12) {
-                            Text("Quality")
-                                .font(.system(size: 13))
-                            OrangeMenuPicker(
-                                selection: Binding(
-                                    get: { QualityPreset.from(quality: settings.jpegQuality) },
-                                    set: { settings.jpegQuality = $0.jpegValue }
-                                ),
-                                options: QualityPreset.allCases,
-                                label: { $0.rawValue },
-                                accent: accent
-                            )
-                            Spacer()
+                        if isLossy {
+                            HStack(spacing: 12) {
+                                Text("Quality")
+                                    .font(.system(size: 13))
+                                OrangeMenuPicker(
+                                    selection: Binding(
+                                        get: { QualityPreset.from(quality: settings.jpegQuality) },
+                                        set: { settings.jpegQuality = $0.jpegValue }
+                                    ),
+                                    options: QualityPreset.allCases,
+                                    label: { $0.rawValue },
+                                    accent: accent
+                                )
+                                Spacer()
+                            }
                         }
 
                         toggleRow("Preserve metadata", isOn: $settings.preserveMetadata)
@@ -531,7 +543,9 @@ struct SettingsView: View {
                         HStack {
                             Spacer()
                             Button("Restore Defaults") {
-                                settings.jpegQuality = 0.85
+                                if isLossy {
+                                    settings.jpegQuality = 0.85
+                                }
                                 settings.preserveMetadata = true
                             }
                             .buttonStyle(OrangeTintButtonStyle(accent: accent))
@@ -541,80 +555,7 @@ struct SettingsView: View {
 
                     Divider().opacity(0.55)
 
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text("Image Compression")
-                            .font(.system(size: 13, weight: .semibold))
-
-                        HStack(spacing: 12) {
-                            Text("Compression")
-                                .font(.system(size: 13))
-                            HStack(spacing: 0) {
-                                Button {
-                                    ui.compressionStrong = false
-                                } label: {
-                                    Text("Balanced")
-                                        .font(.system(size: 12.5, weight: !ui.compressionStrong ? .semibold : .regular))
-                                        .foregroundStyle(!ui.compressionStrong ? Color.white : Color.primary.opacity(0.85))
-                                        .padding(.horizontal, 14)
-                                        .padding(.vertical, 5)
-                                        .background(
-                                            !ui.compressionStrong ? accent : Color.clear,
-                                            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                        )
-                                        .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                                }
-                                .buttonStyle(.plain)
-                                .focusEffectDisabled()
-
-                                Button {
-                                    ui.compressionStrong = true
-                                } label: {
-                                    Text("Strong")
-                                        .font(.system(size: 12.5, weight: ui.compressionStrong ? .semibold : .regular))
-                                        .foregroundStyle(ui.compressionStrong ? Color.white : Color.primary.opacity(0.85))
-                                        .padding(.horizontal, 14)
-                                        .padding(.vertical, 5)
-                                        .background(
-                                            ui.compressionStrong ? accent : Color.clear,
-                                            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                        )
-                                        .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                                }
-                                .buttonStyle(.plain)
-                                .focusEffectDisabled()
-                            }
-                            .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                            Spacer()
-                        }
-
-                        HStack(spacing: 12) {
-                            Text("Image size")
-                                .font(.system(size: 13))
-                            OrangeMenuPicker(
-                                selection: $ui.imageSize,
-                                options: ImageSizeOption.allCases,
-                                label: { $0.rawValue },
-                                accent: accent
-                            )
-                            Spacer()
-                        }
-
-                        HStack {
-                            Spacer()
-                            Button("Restore Compression Defaults") {
-                                ui.compressionStrong = false
-                                ui.imageSize = .original
-                            }
-                            .buttonStyle(OrangeTintButtonStyle(accent: accent))
-                            .focusEffectDisabled()
-                        }
-                    }
-                } else if [.png, .tiff].contains(ui.selectedFormat) {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text("Conversion Settings")
-                            .font(.system(size: 13, weight: .semibold))
-                        toggleRow("Preserve metadata", isOn: $settings.preserveMetadata)
-                    }
+                    imageCompressionSection
                 } else {
                     let ready = !ConversionMatrix.targets(for: ui.selectedFormat).isEmpty
                     HStack(spacing: 8) {
@@ -630,10 +571,10 @@ struct SettingsView: View {
             .padding(18)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .background(panelFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.8)
+                .strokeBorder(panelBorder, lineWidth: 0.8)
         )
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .padding(.horizontal, 16)
@@ -641,105 +582,248 @@ struct SettingsView: View {
         .padding(.bottom, 16)
     }
 
-    // MARK: - Compatibility Tab (crisp bordered matrix tables matching Tangerine)
+    private var imageCompressionSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Image Compression")
+                .font(.system(size: 13, weight: .semibold))
+
+            HStack(spacing: 12) {
+                Text("Compression")
+                    .font(.system(size: 13))
+                HStack(spacing: 0) {
+                    Button {
+                        ui.compressionStrong = false
+                    } label: {
+                        Text("Balanced")
+                            .font(.system(size: 12.5, weight: !ui.compressionStrong ? .semibold : .regular))
+                            .foregroundStyle(!ui.compressionStrong ? Color.white : Color.primary.opacity(0.85))
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 5)
+                            .background(
+                                !ui.compressionStrong ? accent : Color.clear,
+                                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            )
+                            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .focusEffectDisabled()
+
+                    Button {
+                        ui.compressionStrong = true
+                    } label: {
+                        Text("Strong")
+                            .font(.system(size: 12.5, weight: ui.compressionStrong ? .semibold : .regular))
+                            .foregroundStyle(ui.compressionStrong ? Color.white : Color.primary.opacity(0.85))
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 5)
+                            .background(
+                                ui.compressionStrong ? accent : Color.clear,
+                                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            )
+                            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .focusEffectDisabled()
+                }
+                .background(Color.primary.opacity(0.10), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                Spacer()
+            }
+
+            HStack(spacing: 12) {
+                Text("Image size")
+                    .font(.system(size: 13))
+                OrangeMenuPicker(
+                    selection: $ui.imageSize,
+                    options: ImageSizeOption.allCases,
+                    label: { $0.rawValue },
+                    accent: accent
+                )
+                Spacer()
+            }
+
+            HStack {
+                Spacer()
+                Button("Restore Compression Defaults") {
+                    ui.compressionStrong = false
+                    ui.imageSize = .original
+                }
+                .buttonStyle(OrangeTintButtonStyle(accent: accent))
+                .focusEffectDisabled()
+            }
+        }
+    }
+
+    // MARK: - Compatibility Tab (unified container + grid borders + crosshair hover highlight)
 
     private var compatibilityTab: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                sectionHeader("Local Engines")
-                card(spacing: 6) {
-                    engineRow("ffmpeg", path: ToolLocator.ffmpeg)
-                    engineRow("ffprobe", path: ToolLocator.ffprobe)
-                    engineRow("exiftool", path: ToolLocator.exiftool)
-                    engineRow("unar", path: ToolLocator.unar)
-                    engineRow("pandoc", path: ToolLocator.pandoc)
-                    engineRow("LibreOffice", path: ToolLocator.libreOffice)
-                }
-
-                matrixTable("Images", icon: "photo", sources: [.jpg, .png, .webp, .heic, .tiff, .svg, .avif, .gif], targets: [.jpg, .png, .webp, .heic, .tiff, .avif, .gif, .pdf])
-                matrixTable("Video", icon: "film", sources: [.mp4, .mov, .mkv, .webm], targets: [.mp4, .mov, .mkv, .webm, .gif, .mp3])
-                matrixTable("Audio", icon: "waveform", sources: [.mp3, .m4a, .wav, .flac, .ogg, .opus], targets: [.mp3, .m4a, .wav, .flac, .ogg, .opus])
-                matrixTable("Subtitles", icon: "captions.bubble", sources: [.srt, .vtt], targets: [.srt, .vtt, .txt])
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 7) {
+                Image(systemName: "tablecells")
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(.primary.opacity(0.85))
+                Text("Format Compatibility")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(.primary)
             }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 12)
+            .padding(.horizontal, 20)
+            .padding(.top, 2)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    matrixTable("Images", icon: "photo.on.rectangle.angled", sources: [.jpg, .png, .webp, .heic, .tiff, .svg, .avif, .gif], targets: [.jpg, .png, .webp, .heic, .tiff, .avif, .gif, .pdf])
+                    matrixTable("Video", icon: "film", sources: [.mp4, .mov, .mkv, .webm], targets: [.mp4, .mov, .mkv, .webm, .gif, .mp3])
+                    matrixTable("Audio", icon: "waveform", sources: [.mp3, .m4a, .wav, .flac, .ogg, .opus], targets: [.mp3, .m4a, .wav, .flac, .ogg, .opus])
+                    matrixTable("Subtitles", icon: "captions.bubble", sources: [.srt, .vtt], targets: [.srt, .vtt, .txt])
+
+                    Divider().opacity(0.45)
+
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("Local Engines")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                        engineRow("ffmpeg", path: ToolLocator.ffmpeg)
+                        engineRow("ffprobe", path: ToolLocator.ffprobe)
+                        engineRow("exiftool", path: ToolLocator.exiftool)
+                        engineRow("unar", path: ToolLocator.unar)
+                        engineRow("pandoc", path: ToolLocator.pandoc)
+                        engineRow("LibreOffice", path: ToolLocator.libreOffice)
+                    }
+                }
+                .padding(14)
+            }
+            .background(panelFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(panelBorder, lineWidth: 0.8)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .padding(.horizontal, 16)
+            .padding(.bottom, 16)
         }
     }
 
     private func engineRow(_ name: String, path: String?) -> some View {
         HStack(spacing: 16) {
             Text(name)
-                .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                .font(.system(size: 11, weight: .medium, design: .monospaced))
                 .fixedSize()
             Spacer(minLength: 16)
             if let path {
                 Label(path, systemImage: "checkmark.circle.fill")
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 10))
                     .foregroundStyle(.green)
                     .lineLimit(1)
                     .truncationMode(.middle)
             } else {
                 Text("Not installed")
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 10))
                     .foregroundStyle(.secondary)
             }
         }
     }
 
     private func matrixTable(_ title: String, icon: String, sources: [FileFormat], targets: [FileFormat]) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let isTableHovered = ui.hoveredMatrixID == title
+
+        return VStack(alignment: .leading, spacing: 7) {
             Label(title, systemImage: icon)
-                .font(.system(size: 11.5, weight: .semibold))
-                .foregroundStyle(.secondary)
-                .padding(.leading, 4)
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(.primary)
+                .padding(.leading, 2)
 
             VStack(spacing: 0) {
+                // Header row
                 HStack(spacing: 0) {
-                    Image(systemName: "arrow.turn.right.down")
-                        .font(.system(size: 9))
-                        .foregroundStyle(.tertiary)
-                        .frame(width: 48, height: 24)
-                    ForEach(targets) { t in
+                    Image(systemName: "arrow.turn.up.right")
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 48, height: 25)
+                        .background(Color.primary.opacity(0.04))
+
+                    ForEach(Array(targets.enumerated()), id: \.element.id) { colIdx, t in
+                        let colActive = isTableHovered && ui.hoveredCol == colIdx
+                        Rectangle()
+                            .fill(gridLine)
+                            .frame(width: 0.6, height: 25)
                         Text(t.label)
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, minHeight: 24)
+                            .font(.system(size: 9.5, weight: colActive ? .bold : .semibold))
+                            .foregroundStyle(colActive ? accent : Color.primary.opacity(0.62))
+                            .frame(maxWidth: .infinity, minHeight: 25)
+                            .background(colActive ? accent.opacity(0.16) : Color.primary.opacity(0.04))
                     }
                 }
-                .background(Color.primary.opacity(0.035))
 
-                ForEach(Array(sources.enumerated()), id: \.element.id) { idx, s in
-                    Divider().opacity(0.35)
+                // Data rows
+                ForEach(Array(sources.enumerated()), id: \.element.id) { rowIdx, s in
+                    Rectangle()
+                        .fill(gridLine)
+                        .frame(height: 0.6)
+
+                    let rowActive = isTableHovered && ui.hoveredRow == rowIdx
+
                     HStack(spacing: 0) {
                         Text(s.label)
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 48, height: 24)
-                            .background(Color.primary.opacity(0.02))
-                        ForEach(targets) { t in
+                            .font(.system(size: 9.5, weight: rowActive ? .bold : .semibold))
+                            .foregroundStyle(rowActive ? accent : Color.primary.opacity(0.62))
+                            .frame(width: 48, height: 25)
+                            .background(rowActive ? accent.opacity(0.16) : Color.primary.opacity(0.03))
+
+                        ForEach(Array(targets.enumerated()), id: \.element.id) { colIdx, t in
+                            let colActive = isTableHovered && ui.hoveredCol == colIdx
+                            let isExact = rowActive && colActive
+
+                            let cellBg: Color = {
+                                if isExact { return accent.opacity(0.22) }
+                                if rowActive || colActive { return accent.opacity(0.085) }
+                                return Color.clear
+                            }()
+
+                            Rectangle()
+                                .fill(gridLine)
+                                .frame(width: 0.6, height: 25)
+
                             Group {
                                 if s == t {
-                                    Text("–").font(.system(size: 10)).foregroundStyle(.quaternary)
+                                    Text("–")
+                                        .font(.system(size: 10))
+                                        .foregroundStyle(isExact ? accent : Color.primary.opacity(0.18))
                                 } else if ConversionMatrix.isImplemented(from: s, to: t) {
                                     Image(systemName: "checkmark")
-                                        .font(.system(size: 9, weight: .semibold))
-                                        .foregroundStyle(.primary.opacity(0.7))
+                                        .font(.system(size: 9, weight: isExact ? .bold : .semibold))
+                                        .foregroundStyle(isExact ? accent : Color.primary.opacity(rowActive || colActive ? 0.92 : 0.70))
                                 } else {
-                                    Text("–").font(.system(size: 10)).foregroundStyle(.quaternary)
+                                    Text("–")
+                                        .font(.system(size: 10))
+                                        .foregroundStyle(isExact ? accent : Color.primary.opacity(0.18))
                                 }
                             }
-                            .frame(maxWidth: .infinity, minHeight: 24)
+                            .frame(maxWidth: .infinity, minHeight: 25)
+                            .background(cellBg)
+                            .contentShape(Rectangle())
+                            .onHover { hovering in
+                                if hovering {
+                                    ui.hoveredMatrixID = title
+                                    ui.hoveredRow = rowIdx
+                                    ui.hoveredCol = colIdx
+                                }
+                            }
                         }
                     }
-                    .background(idx % 2 == 1 ? Color.primary.opacity(0.015) : Color.clear)
                 }
             }
-            .background(cardFill)
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .background(Color(nsColor: .controlBackgroundColor).opacity(0.55))
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(borderSubtle, lineWidth: 0.7)
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.8)
             )
+            .onHover { hovering in
+                if !hovering && ui.hoveredMatrixID == title {
+                    ui.hoveredMatrixID = nil
+                    ui.hoveredRow = nil
+                    ui.hoveredCol = nil
+                }
+            }
         }
     }
 
