@@ -36,11 +36,16 @@ enum DebugLog {
                     fm.createFile(atPath: logURL.path, contents: nil)
                 }
                 fileHandle = try? FileHandle(forWritingTo: logURL)
-                fileHandle?.seekToEndOfFile()
+                _ = try? fileHandle?.seekToEnd()
             }
 
             if let handle = fileHandle {
-                handle.write(data)
+                do {
+                    try handle.write(contentsOf: data)
+                } catch {
+                    try? handle.close()
+                    fileHandle = nil
+                }
             }
         }
     }

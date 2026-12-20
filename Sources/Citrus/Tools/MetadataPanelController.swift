@@ -16,9 +16,11 @@ final class MetadataPanelController: NSObject, NSWindowDelegate {
     private let state = MetadataPanelState()
     private var window: NSWindow?
     private var loadGeneration: Int = 0
+    private var stripGeneration: Int = 0
 
     func show(for url: URL) {
         loadGeneration += 1
+        stripGeneration += 1
         let gen = loadGeneration
         state.isStripping = false
         state.statusMessage = nil
@@ -63,12 +65,16 @@ final class MetadataPanelController: NSObject, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         loadGeneration += 1
+        stripGeneration += 1
         state.report = nil
+        state.isStripping = false
         state.statusMessage = nil
     }
 
     private func stripMetadata() {
         guard let url = state.report?.url, !state.isStripping else { return }
+        stripGeneration += 1
+        let gen = stripGeneration
         state.isStripping = true
         state.statusMessage = nil
         state.statusIsError = false
@@ -79,6 +85,7 @@ final class MetadataPanelController: NSObject, NSWindowDelegate {
                 let cleanURL = try ToolsEngine.stripMetadata(source: url, jpegQuality: quality)
                 let newReport = ToolsEngine.inspectMetadata(url: cleanURL)
                 await MainActor.run {
+                    guard self.stripGeneration == gen else { return }
                     self.state.isStripping = false
                     guard self.state.report?.url == url else { return }
                     self.state.report = newReport
@@ -91,6 +98,7 @@ final class MetadataPanelController: NSObject, NSWindowDelegate {
                 }
             } catch {
                 await MainActor.run {
+                    guard self.stripGeneration == gen else { return }
                     self.state.isStripping = false
                     guard self.state.report?.url == url else { return }
                     self.state.statusMessage = error.localizedDescription

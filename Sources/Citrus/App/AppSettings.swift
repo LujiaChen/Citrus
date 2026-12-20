@@ -102,7 +102,7 @@ final class AppSettings: ObservableObject {
     private init() {
         self.wheelStyle = WheelStyle(rawValue: defaults.string(forKey: "wheelStyle") ?? "") ?? .glass
         let savedSize = defaults.double(forKey: "wheelSize")
-        self.wheelSize = savedSize == 0 ? 1.0 : max(0.75, min(1.4, savedSize))
+        self.wheelSize = savedSize == 0 ? 1.0 : max(0.75, min(2.0, savedSize))
         self.launchAtLogin = defaults.bool(forKey: "launchAtLogin")
         self.soundFeedback = defaults.object(forKey: "soundFeedback") as? Bool ?? true
         self.hapticFeedback = defaults.object(forKey: "hapticFeedback") as? Bool ?? true

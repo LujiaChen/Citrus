@@ -10,18 +10,30 @@ enum ToolLocator {
 
     private static let lock = NSLock()
     private static var cache: [String: String] = [:]
-    private static var missingCache: Set<String> = []
+    private static var missingCache: [String: Date] = [:]
+    private static let negativeCacheTTL: TimeInterval = 30.0
+
+    static func invalidateMissingCache() {
+        lock.lock()
+        missingCache.removeAll()
+        lock.unlock()
+    }
 
     static func find(_ name: String) -> String? {
+        let now = Date()
         lock.lock()
         if let hit = cache[name] {
-            lock.unlock()
-            return hit
+            if FileManager.default.isExecutableFile(atPath: hit) {
+                lock.unlock()
+                return hit
+            }
+            cache.removeValue(forKey: name)
         }
-        if missingCache.contains(name) {
+        if let missedAt = missingCache[name], now.timeIntervalSince(missedAt) < negativeCacheTTL {
             lock.unlock()
             return nil
         }
+        missingCache.removeValue(forKey: name)
         lock.unlock()
 
         let fm = FileManager.default
@@ -37,8 +49,9 @@ enum ToolLocator {
         lock.lock()
         if let found {
             cache[name] = found
+            missingCache.removeValue(forKey: name)
         } else {
-            missingCache.insert(name)
+            missingCache[name] = now
         }
         lock.unlock()
         return found

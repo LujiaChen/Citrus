@@ -87,12 +87,15 @@ final class FloatShelfManager {
             return
         }
 
-        // Stack newly created Float pills gracefully along the right edge near cursor height.
-        let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let mouseY = NSEvent.mouseLocation.y
-        let clampedY = max(screen.minY + 180, min(screen.maxY - 110, mouseY))
+        // Stack newly created Float pills gracefully along the right edge near cursor height on the active display.
+        let mouseLocation = NSEvent.mouseLocation
+        let screen = (NSScreen.screens.first(where: { $0.frame.contains(mouseLocation) }) ?? NSScreen.main)?.visibleFrame
+            ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let minTopY = screen.minY + FloatShelfController.canvasHeight
+        let maxTopY = max(minTopY, screen.maxY - 16)
+        let clampedY = max(screen.minY + 180, min(screen.maxY - 110, mouseLocation.y))
         let offsetY = CGFloat(shelves.count) * 116.0
-        let anchorTopY = min(screen.maxY - 16, max(screen.minY + 260, clampedY + 46 - offsetY))
+        let anchorTopY = min(maxTopY, max(minTopY, clampedY + 46 - offsetY))
 
         let controller = FloatShelfController(urls: urls, anchorRightX: screen.maxX - 18, anchorTopY: anchorTopY) { [weak self] closed in
             self?.shelves.removeAll { $0 === closed }
@@ -109,11 +112,12 @@ final class FloatShelfManager {
 final class FloatShelfController {
     let model = FloatShelfModel()
     let panel: NSPanel
+    private var isClosing: Bool = false
 
     // Keep a generous transparent canvas so the pill can smoothly spring-expand downward
     // without resizing the NSWindow frame mid-animation (which causes jitter!).
-    private static let canvasWidth: CGFloat = 112
-    private static let canvasHeight: CGFloat = 420
+    static let canvasWidth: CGFloat = 112
+    static let canvasHeight: CGFloat = 420
 
     init(urls: [URL], anchorRightX: CGFloat, anchorTopY: CGFloat, onClose: @escaping (FloatShelfController) -> Void) {
         model.add(urls)
@@ -140,7 +144,8 @@ final class FloatShelfController {
         self.panel = p
 
         let root = FloatShelfView(model: model) { [weak self] in
-            guard let self else { return }
+            guard let self, !self.isClosing else { return }
+            self.isClosing = true
             self.model.isPresented = false
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
                 self.panel.orderOut(nil)

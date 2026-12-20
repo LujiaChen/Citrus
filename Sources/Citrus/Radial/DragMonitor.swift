@@ -134,6 +134,8 @@ final class DragMonitor {
     private func finishDragIfActive(reason: String) {
         stopTrackingTimer()
         if RadialWheelPanel.shared.isVisible {
+            // Refresh pointer one final time on release so quick flick-and-drop picks the right slice.
+            RadialWheelPanel.shared.updatePointer(NSEvent.mouseLocation)
             let chosen = RadialWheelPanel.shared.selectedItem()
             let urls = draggedURLs
             DebugLog.write("finishDrag(\(reason)) chosen=\(chosen?.label ?? "nil") urls=\(urls.map(\.lastPathComponent))")
