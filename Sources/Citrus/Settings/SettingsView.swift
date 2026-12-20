@@ -737,7 +737,7 @@ struct SettingsView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     matrixTable("Images", icon: "photo.on.rectangle", sources: [.jpg, .png, .webp, .heic, .tiff, .svg, .avif, .gif], targets: [.jpg, .png, .webp, .heic, .tiff, .avif, .gif, .pdf])
-                    matrixTable("Documents", icon: "doc.text", sources: [.pdf, .docx, .pptx, .txt, .md, .html, .epub], targets: [.pdf, .docx, .txt, .md, .html, .epub, .jpg, .png])
+                    matrixTable("Documents", icon: "doc.text", sources: [.pdf, .docx, .pages, .pptx, .txt, .md, .html, .epub], targets: [.pdf, .docx, .txt, .md, .html, .epub, .jpg, .png])
                     matrixTable("Spreadsheets", icon: "tablecells", sources: [.xlsx, .csv], targets: [.xlsx, .csv, .pdf])
                     matrixTable("Video", icon: "film", sources: [.mp4, .mov, .mkv, .webm], targets: [.mp4, .mov, .mkv, .webm, .gif, .mp3])
                     matrixTable("Audio", icon: "waveform", sources: [.mp3, .m4a, .wav, .flac, .ogg, .opus], targets: [.mp3, .m4a, .wav, .flac, .ogg, .opus])
@@ -757,6 +757,7 @@ struct SettingsView: View {
                         engineRow("unar", path: ToolLocator.unar)
                         engineRow("pandoc", path: ToolLocator.pandoc)
                         engineRow("LibreOffice", path: ToolLocator.libreOffice)
+                        engineRow("Pages.app", path: ToolLocator.pagesApp)
                     }
                 }
                 .padding(14)

@@ -253,6 +253,16 @@ enum ConversionEngine {
         jpegQuality: Double,
         reservedDestination: URL? = nil
     ) throws -> ConversionResult {
+        // Apple Pages (.pages) -> Pages.app AppleScript export (native fidelity), fallback to LibreOffice.
+        if sourceFormat == .pages {
+            return try convertPages(
+                source: source,
+                to: target,
+                jpegQuality: jpegQuality,
+                reservedDestination: reservedDestination
+            )
+        }
+
         // Fast direct TXT <-> MD without subprocess overhead.
         if (sourceFormat == .txt && target == .md) || (sourceFormat == .md && target == .txt) {
             let dest = try reservedDestination ?? reserveUniqueOutputURL(for: source, newExtension: target.fileExtension)
@@ -422,6 +432,129 @@ enum ConversionEngine {
         guard size > 0 else {
             try? FileManager.default.removeItem(at: destination)
             throw ConversionError.ioFailed("pandoc produced an empty file for \(source.lastPathComponent)")
+        }
+    }
+
+    private static let pagesScriptLock = NSLock()
+
+    private static func convertPages(
+        source: URL,
+        to target: FileFormat,
+        jpegQuality: Double,
+        reservedDestination: URL? = nil
+    ) throws -> ConversionResult {
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent("citrus_pages_\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempDir) }
+
+        // Direct Pages.app AppleScript export targets.
+        let directPagesFormat: String? = {
+            switch target {
+            case .pdf: return "PDF"
+            case .docx: return "Microsoft Word"
+            case .txt: return "unformatted text"
+            case .epub: return "EPUB"
+            default: return nil
+            }
+        }()
+
+        // Helper: produce an intermediate file (e.g. PDF or DOCX) via Pages.app first, fallback to LibreOffice.
+        func exportPagesFile(to format: FileFormat, pagesFormatName: String, outputDir: URL) throws -> URL {
+            let expected = outputDir.appendingPathComponent(source.deletingPathExtension().lastPathComponent)
+                .appendingPathExtension(format.fileExtension)
+            if ToolLocator.pagesApp != nil {
+                do {
+                    try runPagesAppExport(source: source, destination: expected, pagesFormatName: pagesFormatName)
+                    return expected
+                } catch {
+                    DebugLog.write("Pages.app export failed for \(source.lastPathComponent) -> \(format.label), falling back to LibreOffice: \(error.localizedDescription)")
+                    try? fm.removeItem(at: expected)
+                }
+            }
+            return try runLibreOfficeConvert(source: source, toExtension: format.fileExtension, outputDir: outputDir)
+        }
+
+        // PAGES -> PNG / JPG via temp PDF -> native PDF renderer.
+        if target == .png || target == .jpg {
+            let tempPDF = try exportPagesFile(to: .pdf, pagesFormatName: "PDF", outputDir: tempDir)
+            let namedTempPDF = tempDir.appendingPathComponent(source.deletingPathExtension().lastPathComponent).appendingPathExtension("pdf")
+            if tempPDF.path != namedTempPDF.path {
+                try? fm.removeItem(at: namedTempPDF)
+                try fm.moveItem(at: tempPDF, to: namedTempPDF)
+            }
+            let pdfResult = try convertPDF(source: namedTempPDF, to: target, jpegQuality: jpegQuality, reservedDestination: nil)
+            let destDir = source.deletingLastPathComponent()
+            var finalURLs: [URL] = []
+            for out in pdfResult.outputURLs {
+                let parent = out.deletingLastPathComponent()
+                if parent.path == tempDir.path {
+                    let finalDest = try reservedDestination ?? reserveUniqueOutputURL(for: source, newExtension: target.fileExtension)
+                    try? fm.removeItem(at: finalDest)
+                    try fm.moveItem(at: out, to: finalDest)
+                    finalURLs.append(finalDest)
+                } else {
+                    if let reservedDestination {
+                        try? fm.removeItem(at: reservedDestination)
+                    }
+                    let targetFolder = uniqueDestination(dir: destDir, fileName: parent.lastPathComponent)
+                    try fm.moveItem(at: parent, to: targetFolder)
+                    let items = try fm.contentsOfDirectory(at: targetFolder, includingPropertiesForKeys: nil).sorted { $0.lastPathComponent < $1.lastPathComponent }
+                    return ConversionResult(sourceURL: source, outputURLs: items)
+                }
+            }
+            return ConversionResult(sourceURL: source, outputURLs: finalURLs)
+        }
+
+        // PAGES -> MD / HTML via temp DOCX -> pandoc.
+        if target == .md || target == .html {
+            let tempDOCX = try exportPagesFile(to: .docx, pagesFormatName: "Microsoft Word", outputDir: tempDir)
+            let dest = try reservedDestination ?? reserveUniqueOutputURL(for: source, newExtension: target.fileExtension)
+            try? fm.removeItem(at: dest)
+            try runPandocConvert(source: tempDOCX, sourceFormat: .docx, to: target, destination: dest)
+            return ConversionResult(sourceURL: source, outputURLs: [dest])
+        }
+
+        // Direct PAGES -> PDF / DOCX / TXT / EPUB.
+        guard let pagesFormatName = directPagesFormat else {
+            throw ConversionError.unsupported("PAGES → \(target.label)")
+        }
+        let produced = try exportPagesFile(to: target, pagesFormatName: pagesFormatName, outputDir: tempDir)
+        let dest = try reservedDestination ?? reserveUniqueOutputURL(for: source, newExtension: target.fileExtension)
+        try? fm.removeItem(at: dest)
+        try fm.moveItem(at: produced, to: dest)
+        return ConversionResult(sourceURL: source, outputURLs: [dest])
+    }
+
+    private static func runPagesAppExport(source: URL, destination: URL, pagesFormatName: String) throws {
+        // Serialize AppleScript calls against Pages.app to avoid colliding document windows.
+        pagesScriptLock.lock()
+        defer { pagesScriptLock.unlock() }
+
+        let script = """
+        on run argv
+            set srcPath to item 1 of argv
+            set dstPath to item 2 of argv
+            set srcFile to POSIX file srcPath
+            set dstFile to POSIX file dstPath
+            tell application "Pages"
+                set doc to open srcFile
+                export doc to dstFile as \(pagesFormatName)
+                close doc saving no
+            end tell
+        end run
+        """
+
+        try runProcess(
+            executable: "/usr/bin/osascript",
+            arguments: ["-e", script, source.path, destination.path]
+        )
+
+        let attrs = try? FileManager.default.attributesOfItem(atPath: destination.path)
+        let size = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
+        guard size > 0 else {
+            try? FileManager.default.removeItem(at: destination)
+            throw ConversionError.ioFailed("Pages.app produced an empty file for \(source.lastPathComponent)")
         }
     }
 

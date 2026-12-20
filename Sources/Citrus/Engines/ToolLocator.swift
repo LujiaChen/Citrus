@@ -66,4 +66,8 @@ enum ToolLocator {
         let path = "/Applications/LibreOffice.app/Contents/MacOS/soffice"
         return FileManager.default.isExecutableFile(atPath: path) ? path : nil
     }()
+    static let pagesApp: String? = {
+        let path = "/Applications/Pages.app"
+        return FileManager.default.fileExists(atPath: path) ? path : nil
+    }()
 }

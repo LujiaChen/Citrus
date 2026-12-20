@@ -20,8 +20,8 @@ enum FileFormat: String, CaseIterable, Identifiable, Hashable {
     case mp4, mov, mkv, webm
     // Audio (6)
     case mp3, m4a, wav, flac, ogg, opus
-    // Documents & Spreadsheets (9)
-    case pdf, docx, pptx, xlsx, csv, txt, md, html, epub
+    // Documents & Spreadsheets (10)
+    case pdf, docx, pages, pptx, xlsx, csv, txt, md, html, epub
     // Archives & Subtitles (4)
     case zip, rar, srt, vtt
 
@@ -43,7 +43,7 @@ enum FileFormat: String, CaseIterable, Identifiable, Hashable {
             return .video
         case .mp3, .m4a, .wav, .flac, .ogg, .opus:
             return .audio
-        case .pdf, .docx, .pptx, .txt, .md, .html, .epub:
+        case .pdf, .docx, .pages, .pptx, .txt, .md, .html, .epub:
             return .document
         case .xlsx, .csv:
             return .spreadsheet
@@ -69,7 +69,7 @@ enum FileFormat: String, CaseIterable, Identifiable, Hashable {
 
     var isInputOnly: Bool {
         switch self {
-        case .rar, .svg:
+        case .rar, .svg, .pages:
             return true
         default:
             return false
@@ -118,6 +118,8 @@ enum ConversionMatrix {
                 candidates = [.jpg, .png, .txt]
             case .docx:
                 candidates = [.pdf, .txt, .md, .html, .epub, .png, .jpg]
+            case .pages:
+                candidates = [.pdf, .docx, .txt, .md, .html, .epub, .png, .jpg]
             case .pptx:
                 candidates = [.pdf, .png, .jpg]
             case .txt:
