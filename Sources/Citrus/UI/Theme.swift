@@ -6,12 +6,16 @@ enum Theme {
 }
 
 enum Feedback {
-    /// Ultra-short (~4.5ms) soft mechanical crown/wood tick — zero electronic beep!
-    private static let tickSoundData: Data = makeMechanicalClickWAV(durationMs: 4.5, cutoffFreq: 950, bodyFreq: 320, volume: 0.20)
-    private static let openSoundData: Data = makeMechanicalClickWAV(durationMs: 6.0, cutoffFreq: 680, bodyFreq: 220, volume: 0.14)
+    /// Crisp ~11ms mechanical crown tick with a tiny 2.2kHz transient + 620Hz woody body.
+    private static let tickSoundData: Data = makeTickWAV()
+    /// Soft ~24ms upward tactile "pop" distinct from slice ticks.
+    private static let openSoundData: Data = makeOpenPopWAV()
+    /// Warm, restrained two-note glass/wood chime (D5 -> A5) with soft harmonics.
     private static let successSoundData: Data = makeSoftSuccessWAV()
 
     private static var soundPools: [String: [NSSound]] = [:]
+    private static var lastTickSoundTime: CFAbsoluteTime = 0
+    private static let tickSoundCooldown: CFAbsoluteTime = 0.025
 
     @MainActor
     private static func playWAV(_ data: Data, key: String) {
@@ -37,7 +41,11 @@ enum Feedback {
             NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
         }
         if settings.soundFeedback {
-            playWAV(tickSoundData, key: "tick")
+            let now = CFAbsoluteTimeGetCurrent()
+            if now - lastTickSoundTime >= tickSoundCooldown {
+                lastTickSoundTime = now
+                playWAV(tickSoundData, key: "tick")
+            }
         }
     }
 
@@ -67,54 +75,98 @@ enum Feedback {
         }
     }
 
-    // MARK: - Mechanical Impulse / Tactile Click Synthesizer
+    // MARK: - Tactile Sound Synthesizers
 
-    private static func makeMechanicalClickWAV(durationMs: Double, cutoffFreq: Double, bodyFreq: Double, volume: Double) -> Data {
+    private static func envelope(t: Double, duration: Double, attack: Double, release: Double) -> Double {
+        let fadeIn: Double = t < attack ? 0.5 * (1.0 - cos(.pi * t / max(attack, 1e-6))) : 1.0
+        let remaining = duration - t
+        let fadeOut: Double = remaining < release ? 0.5 * (1.0 - cos(.pi * max(remaining, 0) / max(release, 1e-6))) : 1.0
+        return fadeIn * fadeOut
+    }
+
+    private static func makeTickWAV() -> Data {
         let sampleRate = 44100.0
-        let count = Int(sampleRate * durationMs / 1000.0)
+        let duration = 0.011
+        let count = Int(sampleRate * duration)
         var samples = [Int16](repeating: 0, count: count)
 
-        // Simple deterministic PRNG for repeatable organic transient texture
         var seed: UInt64 = 0x517cc1b727220a95
         func nextNoise() -> Double {
             seed = seed &* 6364136223846793005 &+ 1442695040888963407
             return Double(Int64(bitPattern: seed >> 1) % 20000 - 10000) / 10000.0
         }
 
-        // One-pole low-pass filter to soften the impulse into a muted tactile "da"
-        let rc = 1.0 / (2.0 * .pi * cutoffFreq)
+        // Light one-pole low-pass (~2.6kHz) so the impulse stays crisp on MacBook speakers.
+        let rc = 1.0 / (2.0 * .pi * 2600.0)
         let dt = 1.0 / sampleRate
         let alpha = dt / (rc + dt)
         var lpState = 0.0
 
         for i in 0..<count {
             let t = Double(i) / sampleRate
-            let noise = nextNoise() * exp(-t * 1400.0)
+            let noise = nextNoise() * exp(-t * 950.0)
             lpState += alpha * (noise - lpState)
 
-            // Tiny low-mid woody body thump (half-cycle damped, never rings like a beep)
-            let body = sin(2.0 * .pi * bodyFreq * t) * exp(-t * 900.0) * 0.45
-            let raw = (lpState * 1.15 + body) * volume
-            let clamped = max(-1.0, min(1.0, raw))
-            samples[i] = Int16(clamped * Double(Int16.max))
+            let crispHead = sin(2.0 * .pi * 2200.0 * t) * exp(-t * 1400.0) * 0.42
+            let body = sin(2.0 * .pi * 620.0 * t) * exp(-t * 360.0) * 0.62
+            let win = envelope(t: t, duration: duration, attack: 0.0005, release: 0.0025)
+            let raw = (lpState * 0.55 + crispHead + body) * win * 0.42
+            samples[i] = Int16(max(-1.0, min(1.0, raw)) * Double(Int16.max))
+        }
+        return wrapPCM16WAV(samples: samples, sampleRate: UInt32(sampleRate))
+    }
+
+    private static func makeOpenPopWAV() -> Data {
+        let sampleRate = 44100.0
+        let duration = 0.024
+        let count = Int(sampleRate * duration)
+        var samples = [Int16](repeating: 0, count: count)
+
+        // Subtle upward pitch sweep (380Hz -> 620Hz) for an unmistakable open confirmation.
+        var phase = 0.0
+        let dt = 1.0 / sampleRate
+        for i in 0..<count {
+            let t = Double(i) / sampleRate
+            let progress = min(1.0, t / duration)
+            let freq = 380.0 + (620.0 - 380.0) * pow(progress, 0.7)
+            phase += 2.0 * .pi * freq * dt
+
+            let body = sin(phase) * exp(-t * 145.0)
+            let overtone = sin(phase * 2.0) * exp(-t * 280.0) * 0.22
+            let win = envelope(t: t, duration: duration, attack: 0.0012, release: 0.005)
+            let raw = (body + overtone) * win * 0.34
+            samples[i] = Int16(max(-1.0, min(1.0, raw)) * Double(Int16.max))
         }
         return wrapPCM16WAV(samples: samples, sampleRate: UInt32(sampleRate))
     }
 
     private static func makeSoftSuccessWAV() -> Data {
         let sampleRate = 44100.0
-        let count = Int(sampleRate * 0.085)
+        let duration = 0.18
+        let count = Int(sampleRate * duration)
         var samples = [Int16](repeating: 0, count: count)
+
+        let note1Freq = 587.33 // D5
+        let note2Freq = 880.00 // A5
+        let note2Start = 0.048
+        let note1Dur = 0.105
+        let note2Dur = duration - note2Start
 
         for i in 0..<count {
             let t = Double(i) / sampleRate
             var v = 0.0
-            if t < 0.04 {
-                v += sin(2.0 * .pi * 520.0 * t) * exp(-t * 180.0) * 0.14
+            if t < note1Dur {
+                let w1 = envelope(t: t, duration: note1Dur, attack: 0.003, release: 0.025)
+                let fundamental = sin(2.0 * .pi * note1Freq * t)
+                let harmonic = sin(2.0 * .pi * note1Freq * 2.0 * t) * 0.18
+                v += (fundamental + harmonic) * exp(-t * 28.0) * w1 * 0.22
             }
-            if t >= 0.032 {
-                let st = t - 0.032
-                v += sin(2.0 * .pi * 780.0 * st) * exp(-st * 130.0) * 0.12
+            if t >= note2Start {
+                let st = t - note2Start
+                let w2 = envelope(t: st, duration: note2Dur, attack: 0.003, release: 0.035)
+                let fundamental = sin(2.0 * .pi * note2Freq * st)
+                let harmonic = sin(2.0 * .pi * note2Freq * 2.0 * st) * 0.16
+                v += (fundamental + harmonic) * exp(-st * 22.0) * w2 * 0.24
             }
             samples[i] = Int16(max(-1.0, min(1.0, v)) * Double(Int16.max))
         }
