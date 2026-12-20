@@ -195,6 +195,7 @@ private struct FloatShelfView: View {
                             .background(.ultraThinMaterial, in: Circle())
                             .overlay(Circle().strokeBorder(Color.white.opacity(0.65), lineWidth: 0.8))
                             .shadow(color: .black.opacity(0.14), radius: 3, y: 1)
+                            .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
                     .offset(x: -5, y: -5)
@@ -306,6 +307,7 @@ private struct FloatShelfView: View {
                             Image(systemName: "xmark.circle.fill")
                                 .font(.system(size: 13))
                                 .foregroundStyle(.white, .black.opacity(0.55))
+                                .contentShape(Circle())
                         }
                         .buttonStyle(.plain)
                         .offset(x: 5, y: -5)

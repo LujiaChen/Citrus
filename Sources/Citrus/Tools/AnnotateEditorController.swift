@@ -259,6 +259,7 @@ private struct AnnotateEditorView: View {
                                 Circle()
                                     .strokeBorder(state.selectedColorIndex == i ? Color.primary : Color.black.opacity(0.2), lineWidth: state.selectedColorIndex == i ? 2.0 : 0.7)
                             )
+                            .contentShape(Circle())
                             .onTapGesture { state.selectedColorIndex = i }
                     }
                 }

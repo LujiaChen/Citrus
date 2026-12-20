@@ -190,6 +190,7 @@ private struct WatermarkEditorView: View {
                                 Circle()
                                     .strokeBorder(state.colorIndex == i ? Color.primary : Color.black.opacity(0.18), lineWidth: state.colorIndex == i ? 2.0 : 0.7)
                             )
+                            .contentShape(Circle())
                             .onTapGesture { state.colorIndex = i }
                     }
                 }

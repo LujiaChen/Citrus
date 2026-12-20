@@ -263,6 +263,7 @@ private struct AddBGEditorView: View {
                                         .strokeBorder(state.preset == p ? Color.white : Color.black.opacity(0.12), lineWidth: state.preset == p ? 2.2 : 0.7)
                                 )
                                 .shadow(color: state.preset == p ? Color.accentColor.opacity(0.45) : .clear, radius: 4)
+                                .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                         }
                         .buttonStyle(.plain)
                         .help(p.rawValue)

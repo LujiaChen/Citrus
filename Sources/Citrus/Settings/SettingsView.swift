@@ -140,6 +140,7 @@ private struct OrangeTintButtonStyle: ButtonStyle {
                 accent.opacity(configuration.isPressed ? 0.22 : 0.12),
                 in: RoundedRectangle(cornerRadius: 6, style: .continuous)
             )
+            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
     }
 }
 
@@ -175,10 +176,12 @@ private struct OrangeMenuPicker<Option: Identifiable & Hashable>: View {
             .padding(.horizontal, 11)
             .padding(.vertical, 5)
             .background(accent.opacity(0.11), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .fixedSize()
+        .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
         .focusEffectDisabled()
     }
 }
@@ -245,6 +248,7 @@ struct SettingsView: View {
                                             active ? accent : Color.clear,
                                             in: RoundedRectangle(cornerRadius: 6, style: .continuous)
                                         )
+                                        .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                                 }
                                 .buttonStyle(.plain)
                                 .focusEffectDisabled()
@@ -468,6 +472,7 @@ struct SettingsView: View {
                                             isSelected ? accent.opacity(0.20) : Color.clear,
                                             in: RoundedRectangle(cornerRadius: 7, style: .continuous)
                                         )
+                                        .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                                     }
                                     .buttonStyle(.plain)
                                     .focusEffectDisabled()
@@ -556,6 +561,7 @@ struct SettingsView: View {
                                             !ui.compressionStrong ? accent : Color.clear,
                                             in: RoundedRectangle(cornerRadius: 6, style: .continuous)
                                         )
+                                        .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                                 }
                                 .buttonStyle(.plain)
                                 .focusEffectDisabled()
@@ -572,6 +578,7 @@ struct SettingsView: View {
                                             ui.compressionStrong ? accent : Color.clear,
                                             in: RoundedRectangle(cornerRadius: 6, style: .continuous)
                                         )
+                                        .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                                 }
                                 .buttonStyle(.plain)
                                 .focusEffectDisabled()
