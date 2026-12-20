@@ -133,6 +133,7 @@ final class CrystalRingGlassView: NSGlassEffectView {
     }
 
     private var tuneGeneration: Int = 0
+    private var tuneAttemptsWithoutBackdrop: Int = 0
     private var lastTunedBackdropID: ObjectIdentifier?
     private var lastTunedRingWidth: CGFloat = -1
     private var lastTunedSublayerCount: Int = -1
@@ -141,11 +142,17 @@ final class CrystalRingGlassView: NSGlassEffectView {
         let ringWidth = max(outerRadius - innerRadius, 40)
         if let root = layer,
            let backdrop = Self.findBackdropLayer(in: root) {
+            tuneAttemptsWithoutBackdrop = 0
             let backdropID = ObjectIdentifier(backdrop)
             let subCount = root.sublayers?.count ?? 0
             if lastTunedBackdropID == backdropID
                 && abs(lastTunedRingWidth - ringWidth) <= 0.1
                 && lastTunedSublayerCount == subCount {
+                return
+            }
+        } else {
+            tuneAttemptsWithoutBackdrop += 1
+            if tuneAttemptsWithoutBackdrop > 6 {
                 return
             }
         }

@@ -109,7 +109,11 @@ final class AppSettings: ObservableObject {
         self.wheelStyle = WheelStyle(rawValue: defaults.string(forKey: "wheelStyle") ?? "") ?? .glass
         let savedSize = defaults.double(forKey: "wheelSize")
         self.wheelSize = savedSize == 0 ? 1.0 : max(0.75, min(2.0, savedSize))
-        self.launchAtLogin = defaults.bool(forKey: "launchAtLogin")
+        if #available(macOS 13.0, *) {
+            self.launchAtLogin = (SMAppService.mainApp.status == .enabled)
+        } else {
+            self.launchAtLogin = defaults.bool(forKey: "launchAtLogin")
+        }
         self.soundFeedback = defaults.object(forKey: "soundFeedback") as? Bool ?? true
         self.hapticFeedback = defaults.object(forKey: "hapticFeedback") as? Bool ?? true
         self.revealInFinder = defaults.object(forKey: "revealInFinder") as? Bool ?? true

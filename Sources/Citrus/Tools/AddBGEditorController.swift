@@ -109,7 +109,7 @@ final class AddBGEditorController: NSObject, NSWindowDelegate {
 
         window?.title = "Add Background — \(url.lastPathComponent)"
         window?.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.activate()
     }
 
     func windowWillClose(_ notification: Notification) {

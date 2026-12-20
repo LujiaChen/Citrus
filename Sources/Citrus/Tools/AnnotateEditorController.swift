@@ -95,7 +95,7 @@ final class AnnotateEditorController: NSObject, NSWindowDelegate {
 
         window?.title = "Annotate — \(url.lastPathComponent)"
         window?.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.activate()
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -123,7 +123,9 @@ final class AnnotateEditorController: NSObject, NSWindowDelegate {
         )
         guard let rep, let nsCtx = NSGraphicsContext(bitmapImageRep: rep) else { return nil }
 
-        NSGraphicsContext.saveGraphicsState()
+        let prevContext = NSGraphicsContext.current
+        defer { NSGraphicsContext.current = prevContext }
+
         let ctx = nsCtx.cgContext
         ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
 
@@ -136,8 +138,6 @@ final class AnnotateEditorController: NSObject, NSWindowDelegate {
         for item in state.items {
             AnnotateRenderer.draw(item: item, in: CGRect(x: 0, y: 0, width: w, height: h), scaleFactor: scaleFactor)
         }
-
-        NSGraphicsContext.restoreGraphicsState()
         return rep.cgImage
     }
 

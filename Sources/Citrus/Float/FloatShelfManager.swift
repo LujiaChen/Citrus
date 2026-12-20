@@ -18,7 +18,7 @@ private final class ThumbnailCache: ObservableObject {
     }
 
     func requestLoad(url: URL, maxPixelSize: Int) {
-        let keyStr = "\(url.path)@\(maxPixelSize)"
+        let keyStr = Self.key(for: url, maxPixelSize: maxPixelSize) as String
         let key = keyStr as NSString
         guard cache.object(forKey: key) == nil, !inFlight.contains(keyStr) else { return }
         inFlight.insert(keyStr)
@@ -49,7 +49,10 @@ private final class ThumbnailCache: ObservableObject {
     }
 
     private static func key(for url: URL, maxPixelSize: Int) -> NSString {
-        "\(url.path)@\(maxPixelSize)" as NSString
+        let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
+        let mtime = (attrs?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+        let size = (attrs?[.size] as? Int64) ?? 0
+        return "\(url.path)@\(maxPixelSize)@\(mtime)@\(size)" as NSString
     }
 }
 
@@ -213,7 +216,7 @@ private struct FloatShelfView: View {
             .onDrop(of: [.fileURL], isTargeted: $model.isDropTargeted) { providers in
                 for provider in providers {
                     _ = provider.loadObject(ofClass: URL.self) { url, _ in
-                        guard let url else { return }
+                        guard let url, url.isFileURL else { return }
                         Task { @MainActor in
                             withAnimation(.spring(response: 0.28, dampingFraction: 0.78)) {
                                 model.add([url])

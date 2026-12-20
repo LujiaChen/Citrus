@@ -42,7 +42,7 @@ enum ActionExecutor {
             panel.canCreateDirectories = true
             panel.prompt = "Move Here"
             panel.message = "Choose destination folder for \(urls.count) file\(urls.count == 1 ? "" : "s")"
-            NSApp.activate(ignoringOtherApps: true)
+            NSApp.activate()
             guard panel.runModal() == .OK, let destDir = panel.url else { return }
             let revealInFinder = AppSettings.shared.revealInFinder
             Task.detached(priority: .userInitiated) {

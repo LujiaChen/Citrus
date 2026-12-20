@@ -27,7 +27,7 @@ enum NativeNotifier {
                     alert.messageText = title
                     alert.informativeText = message
                     alert.addButton(withTitle: "OK")
-                    NSApp.activate(ignoringOtherApps: true)
+                    NSApp.activate()
                     alert.runModal()
                 }
             }

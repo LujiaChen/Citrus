@@ -65,7 +65,7 @@ final class SignPDFEditorController: NSObject, NSWindowDelegate {
 
         window?.title = "Sign — \(url.lastPathComponent)"
         window?.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.activate()
     }
 
     func windowWillClose(_ notification: Notification) {

@@ -51,7 +51,7 @@ final class MetadataPanelController: NSObject, NSWindowDelegate {
 
         window?.title = url.lastPathComponent
         window?.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.activate()
 
         Task.detached(priority: .userInitiated) {
             let report = ToolsEngine.inspectMetadata(url: url)

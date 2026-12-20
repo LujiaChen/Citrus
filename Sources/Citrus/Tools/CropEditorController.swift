@@ -111,7 +111,7 @@ final class CropEditorController: NSObject, NSWindowDelegate {
 
         window?.title = "Crop — \(url.lastPathComponent)"
         window?.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.activate()
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -136,7 +136,9 @@ final class CropEditorController: NSObject, NSWindowDelegate {
             }
         }()
         let dest = ToolsEngine.uniqueOutputURL(for: url, suffix: "_cropped", newExtension: ext)
-        guard let destination = CGImageDestinationCreateWithURL(dest as CFURL, utType.identifier as CFString, 1, nil) else {
+        guard ConversionEngine.supportsImageIODestination(utType.identifier),
+              let destination = CGImageDestinationCreateWithURL(dest as CFURL, utType.identifier as CFString, 1, nil) else {
+            NativeNotifier.notifyError(title: "Save failed", message: "Unsupported output format: .\(ext)")
             return
         }
         var props: [CFString: Any] = [:]
@@ -144,7 +146,11 @@ final class CropEditorController: NSObject, NSWindowDelegate {
             props[kCGImageDestinationLossyCompressionQuality] = AppSettings.shared.jpegQuality
         }
         CGImageDestinationAddImage(destination, cropped, props as CFDictionary)
-        guard CGImageDestinationFinalize(destination) else { return }
+        guard CGImageDestinationFinalize(destination) else {
+            try? FileManager.default.removeItem(at: dest)
+            NativeNotifier.notifyError(title: "Save failed", message: "Could not write cropped image.")
+            return
+        }
         Feedback.success()
         if AppSettings.shared.revealInFinder {
             NSWorkspace.shared.activateFileViewerSelecting([dest])

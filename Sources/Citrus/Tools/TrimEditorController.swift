@@ -89,7 +89,7 @@ final class TrimEditorController: NSObject, NSWindowDelegate {
 
         window?.title = "Trim — \(url.lastPathComponent)"
         window?.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.activate()
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -149,7 +149,7 @@ final class TrimEditorController: NSObject, NSWindowDelegate {
                         }
                     }
                 )
-                await MainActor.run {
+                await MainActor.run { [weak self] in
                     guard let self, self.loadGeneration == gen, self.state.sourceURL == url else { return }
                     self.activeProcess = nil
                     self.state.isProcessing = false
@@ -160,7 +160,7 @@ final class TrimEditorController: NSObject, NSWindowDelegate {
                     self.window?.close()
                 }
             } catch {
-                await MainActor.run {
+                await MainActor.run { [weak self] in
                     guard let self, self.loadGeneration == gen, self.state.sourceURL == url else { return }
                     self.activeProcess = nil
                     self.state.isProcessing = false

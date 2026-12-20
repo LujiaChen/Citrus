@@ -965,10 +965,20 @@ struct SettingsView: View {
 
     // MARK: - About Tab
 
+    private static let cachedAboutIcons: [String: NSImage] = {
+        var dict: [String: NSImage] = [:]
+        for name in ["CitrusDark", "CitrusLight"] {
+            if let url = Bundle.main.url(forResource: name, withExtension: "png", subdirectory: "Icons"),
+               let img = NSImage(contentsOf: url) {
+                dict[name] = img
+            }
+        }
+        return dict
+    }()
+
     private var aboutIconImage: Image {
         let name = colorScheme == .dark ? "CitrusDark" : "CitrusLight"
-        if let url = Bundle.main.url(forResource: name, withExtension: "png", subdirectory: "Icons"),
-           let nsImg = NSImage(contentsOf: url) {
+        if let nsImg = Self.cachedAboutIcons[name] {
             return Image(nsImage: nsImg)
         }
         return Image(nsImage: NSApp.applicationIconImage)

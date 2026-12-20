@@ -33,7 +33,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             self.window = w
         }
 
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.activate()
         window?.makeKeyAndOrderFront(nil)
         window?.makeFirstResponder(nil)
         if let root = window?.contentView {
@@ -55,7 +55,10 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         // Return to silent background accessory mode when the user closes the window.
         DispatchQueue.main.async {
-            if !(self.window?.isVisible ?? false) {
+            let hasVisibleStandardWindow = NSApp.windows.contains { w in
+                w.isVisible && !(w is NSPanel) && w.canBecomeMain
+            }
+            if !hasVisibleStandardWindow {
                 NSApp.setActivationPolicy(.accessory)
             }
         }
