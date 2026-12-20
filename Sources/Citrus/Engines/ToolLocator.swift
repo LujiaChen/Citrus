@@ -1,4 +1,5 @@
 import Foundation
+import AppKit
 
 enum ToolLocator {
     private static let searchPaths = [
@@ -67,7 +68,13 @@ enum ToolLocator {
         return FileManager.default.isExecutableFile(atPath: path) ? path : nil
     }()
     static let pagesApp: String? = {
-        let path = "/Applications/Pages.app"
-        return FileManager.default.fileExists(atPath: path) ? path : nil
+        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.iWork.Pages") {
+            return url.path
+        }
+        let candidates = [
+            "/Applications/Pages.app",
+            "/Applications/Pages Creator Studio.app"
+        ]
+        return candidates.first { FileManager.default.fileExists(atPath: $0) }
     }()
 }

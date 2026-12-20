@@ -459,7 +459,9 @@ enum ConversionEngine {
             }
         }()
 
-        // Helper: produce an intermediate file (e.g. PDF or DOCX) via Pages.app first, fallback to LibreOffice.
+        // Helper: produce an intermediate file (e.g. PDF or DOCX) via Pages.app natively.
+        // Only fall back to LibreOffice when Pages.app is not installed — LibreOffice's .pages importer
+        // drops CJK/emoji glyphs on modern iWork files, so silent fallback produces garbled PDFs.
         func exportPagesFile(to format: FileFormat, pagesFormatName: String, outputDir: URL) throws -> URL {
             let expected = outputDir.appendingPathComponent(source.deletingPathExtension().lastPathComponent)
                 .appendingPathExtension(format.fileExtension)
@@ -468,8 +470,9 @@ enum ConversionEngine {
                     try runPagesAppExport(source: source, destination: expected, pagesFormatName: pagesFormatName)
                     return expected
                 } catch {
-                    DebugLog.write("Pages.app export failed for \(source.lastPathComponent) -> \(format.label), falling back to LibreOffice: \(error.localizedDescription)")
+                    DebugLog.write("Pages.app export failed for \(source.lastPathComponent) -> \(format.label): \(error.localizedDescription)")
                     try? fm.removeItem(at: expected)
+                    throw ConversionError.processFailed("Pages export failed: \(error.localizedDescription)")
                 }
             }
             return try runLibreOfficeConvert(source: source, toExtension: format.fileExtension, outputDir: outputDir)
@@ -535,12 +538,17 @@ enum ConversionEngine {
         on run argv
             set srcPath to item 1 of argv
             set dstPath to item 2 of argv
-            set srcFile to POSIX file srcPath
-            set dstFile to POSIX file dstPath
-            tell application "Pages"
-                set doc to open srcFile
-                export doc to dstFile as \(pagesFormatName)
-                close doc saving no
+            tell application id "com.apple.iWork.Pages"
+                set doc to open (POSIX file srcPath as alias)
+                try
+                    export doc to (POSIX file dstPath) as \(pagesFormatName)
+                    close doc saving no
+                on error errMsg number errNum
+                    try
+                        close doc saving no
+                    end try
+                    error errMsg number errNum
+                end try
             end tell
         end run
         """
