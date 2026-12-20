@@ -45,6 +45,12 @@ cp "$PROJECT_DIR/Resources/Info.plist" "$CONTENTS_DIR/Info.plist"
 if [ -f "$PROJECT_DIR/Resources/AppIcon.icns" ]; then
     cp "$PROJECT_DIR/Resources/AppIcon.icns" "$RESOURCES_DIR/AppIcon.icns"
 fi
+if [ -d "$PROJECT_DIR/Resources/Icons" ]; then
+    cp -R "$PROJECT_DIR/Resources/Icons" "$RESOURCES_DIR/Icons"
+fi
+if [ -f "$PROJECT_DIR/Resources/Assets.car" ]; then
+    cp "$PROJECT_DIR/Resources/Assets.car" "$RESOURCES_DIR/Assets.car"
+fi
 
 codesign --force --deep --sign - "$APP_DIR"
 

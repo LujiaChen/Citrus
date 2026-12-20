@@ -224,6 +224,7 @@ struct SettingsView: View {
     @ObservedObject var settings = AppSettings.shared
     @StateObject private var ui = SettingsUIState()
     @Environment(\.controlActiveState) private var controlActiveState
+    @Environment(\.colorScheme) private var colorScheme
     @Namespace private var tabNamespace
 
     private let brandAccent = Color(red: 247/255, green: 69/255, blue: 1/255) // #F74501
@@ -895,28 +896,28 @@ struct SettingsView: View {
 
     // MARK: - About Tab
 
+    private var aboutIconImage: Image {
+        let name = colorScheme == .dark ? "CitrusDark" : "CitrusLight"
+        if let url = Bundle.main.url(forResource: name, withExtension: "png", subdirectory: "Icons"),
+           let nsImg = NSImage(contentsOf: url) {
+            return Image(nsImage: nsImg)
+        }
+        return Image(nsImage: NSApp.applicationIconImage)
+    }
+
     private var aboutTab: some View {
         VStack(spacing: 0) {
             Spacer()
-            ZStack {
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [Color(red: 1.0, green: 0.50, blue: 0.22), Color(red: 0.92, green: 0.34, blue: 0.12)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-                    .frame(width: 72, height: 72)
-                Image(systemName: "circle.hexagongrid.fill")
-                    .font(.system(size: 34))
-                    .foregroundStyle(.white)
-            }
-            .shadow(color: brandAccent.opacity(0.26), radius: 10, y: 4)
+            aboutIconImage
+                .resizable()
+                .interpolation(.high)
+                .scaledToFit()
+                .frame(width: 88, height: 88)
+                .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.35 : 0.14), radius: 10, y: 4)
 
             Text("Citrus")
                 .font(.system(size: 16, weight: .semibold))
-                .padding(.top, 14)
+                .padding(.top, 10)
             Text("Version \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.2")")
                 .font(.system(size: 11.5))
                 .foregroundStyle(.secondary)
