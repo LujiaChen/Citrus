@@ -164,6 +164,67 @@ private struct OrangeTintButtonStyle: ButtonStyle {
     }
 }
 
+private struct OrangeMenuHitView: NSViewRepresentable {
+    let titles: [String]
+    let selectedIndex: Int
+    let onSelect: (Int) -> Void
+
+    func makeNSView(context: Context) -> HitNSView {
+        let view = HitNSView()
+        view.onMouseDown = { host in
+            let menu = NSMenu()
+            for (index, title) in context.coordinator.titles.enumerated() {
+                let item = NSMenuItem(title: title, action: #selector(Coordinator.handleSelect(_:)), keyEquivalent: "")
+                item.target = context.coordinator
+                item.tag = index
+                item.state = (index == context.coordinator.selectedIndex) ? .on : .off
+                menu.addItem(item)
+            }
+            menu.minimumWidth = max(host.bounds.width, 120)
+            let selectedItem = (context.coordinator.selectedIndex >= 0 && context.coordinator.selectedIndex < menu.items.count)
+                ? menu.items[context.coordinator.selectedIndex]
+                : nil
+            menu.popUp(positioning: selectedItem, at: NSPoint(x: 0, y: host.bounds.height + 4), in: host)
+        }
+        return view
+    }
+
+    func updateNSView(_ nsView: HitNSView, context: Context) {
+        context.coordinator.titles = titles
+        context.coordinator.selectedIndex = selectedIndex
+        context.coordinator.onSelect = onSelect
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(titles: titles, selectedIndex: selectedIndex, onSelect: onSelect)
+    }
+
+    final class Coordinator: NSObject {
+        var titles: [String]
+        var selectedIndex: Int
+        var onSelect: (Int) -> Void
+
+        init(titles: [String], selectedIndex: Int, onSelect: @escaping (Int) -> Void) {
+            self.titles = titles
+            self.selectedIndex = selectedIndex
+            self.onSelect = onSelect
+        }
+
+        @objc func handleSelect(_ sender: NSMenuItem) {
+            onSelect(sender.tag)
+        }
+    }
+
+    final class HitNSView: NSView {
+        var onMouseDown: ((NSView) -> Void)?
+        override var isFlipped: Bool { true }
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        override func mouseDown(with event: NSEvent) {
+            onMouseDown?(self)
+        }
+    }
+}
+
 private struct OrangeMenuPicker<Option: Identifiable & Hashable>: View {
     let selection: Binding<Option>
     let options: [Option]
@@ -175,46 +236,33 @@ private struct OrangeMenuPicker<Option: Identifiable & Hashable>: View {
     var body: some View {
         let fg = isWindowActive ? accent : Color.secondary
         let bg = isWindowActive ? accent.opacity(0.11) : Color.primary.opacity(0.07)
+        let selectedIndex = options.firstIndex(of: selection.wrappedValue) ?? -1
 
-        // Render the visual pill in pure SwiftUI so AppKit Menu never strips the background.
-        // Place a virtually transparent Menu overlay filling the entire pill for native pop-up behavior & full-box hit area.
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             Text(label(selection.wrappedValue))
                 .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(fg)
                 .lineLimit(1)
+                .fixedSize(horizontal: !expands, vertical: false)
             if expands {
-                Spacer(minLength: 8)
+                Spacer(minLength: 6)
             }
             Image(systemName: "chevron.up.chevron.down")
                 .font(.system(size: 9.5, weight: .semibold))
                 .foregroundStyle(fg.opacity(0.9))
         }
-        .padding(.horizontal, 11)
+        .padding(.horizontal, expands ? 11 : 9)
         .frame(maxWidth: expands ? .infinity : nil, minHeight: expands ? 26 : 24, alignment: .leading)
         .background(bg, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
         .overlay {
-            Menu {
-                ForEach(options) { opt in
-                    Button {
-                        selection.wrappedValue = opt
-                    } label: {
-                        if selection.wrappedValue == opt {
-                            Label(label(opt), systemImage: "checkmark")
-                        } else {
-                            Text(label(opt))
-                        }
-                    }
+            OrangeMenuHitView(
+                titles: options.map(label),
+                selectedIndex: selectedIndex,
+                onSelect: { index in
+                    guard index >= 0, index < options.count else { return }
+                    selection.wrappedValue = options[index]
                 }
-            } label: {
-                Color.clear
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .opacity(0.02)
-            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-            .focusEffectDisabled()
+            )
         }
         .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
     }
@@ -696,9 +744,10 @@ struct SettingsView: View {
                 Spacer()
             }
 
-            HStack(spacing: 12) {
+            HStack(spacing: 8) {
                 Text("Image size")
                     .font(.system(size: 13))
+                    .fixedSize()
                 OrangeMenuPicker(
                     selection: $ui.imageSize,
                     options: ImageSizeOption.allCases,
@@ -706,7 +755,7 @@ struct SettingsView: View {
                     accent: brandAccent,
                     isWindowActive: isWindowActive
                 )
-                Spacer()
+                Spacer(minLength: 0)
             }
 
             HStack {
