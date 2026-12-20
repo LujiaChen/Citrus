@@ -68,8 +68,10 @@ enum ToolLocator {
         return FileManager.default.isExecutableFile(atPath: path) ? path : nil
     }()
     static let pagesApp: String? = {
-        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.iWork.Pages") {
-            return url.path
+        for bid in ["com.apple.iWork.Pages", "com.apple.Pages"] {
+            if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bid) {
+                return url.path
+            }
         }
         let candidates = [
             "/Applications/Pages.app",

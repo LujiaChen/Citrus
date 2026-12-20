@@ -534,11 +534,25 @@ enum ConversionEngine {
         pagesScriptLock.lock()
         defer { pagesScriptLock.unlock() }
 
+        guard let appPath = ToolLocator.pagesApp else {
+            throw ConversionError.missingTool("Pages.app")
+        }
+        // Resolve the real bundle identifier so osascript compiles against the exact installed Pages
+        // dictionary (classic Pages uses com.apple.iWork.Pages; Creator Studio / newer builds may differ).
+        let targetSpec: String
+        if let bid = Bundle(path: appPath)?.bundleIdentifier, !bid.isEmpty {
+            let safeBid = bid.replacingOccurrences(of: "\"", with: "")
+            targetSpec = "id \"\(safeBid)\""
+        } else {
+            let safePath = appPath.replacingOccurrences(of: "\"", with: "")
+            targetSpec = "\"\(safePath)\""
+        }
+
         let script = """
         on run argv
             set srcPath to item 1 of argv
             set dstPath to item 2 of argv
-            tell application id "com.apple.iWork.Pages"
+            tell application \(targetSpec)
                 set doc to open (POSIX file srcPath as alias)
                 try
                     export doc to (POSIX file dstPath) as \(pagesFormatName)
