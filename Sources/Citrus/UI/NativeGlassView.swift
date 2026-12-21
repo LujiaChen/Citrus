@@ -13,6 +13,7 @@ import SwiftUI
 struct NativeGlassView: NSViewRepresentable {
     var innerRadius: CGFloat
     var outerRadius: CGFloat
+    var isDark: Bool = false
 
     static let isCustomCrystalSupported: Bool = {
         let probe = NSGlassEffectView(frame: .zero)
@@ -24,13 +25,17 @@ struct NativeGlassView: NSViewRepresentable {
         let view = CrystalRingGlassView()
         view.innerRadius = innerRadius
         view.outerRadius = outerRadius
+        view.isDark = isDark
         return view
     }
 
     func updateNSView(_ nsView: CrystalRingGlassView, context: Context) {
-        if abs(nsView.innerRadius - innerRadius) > 0.1 || abs(nsView.outerRadius - outerRadius) > 0.1 {
+        if abs(nsView.innerRadius - innerRadius) > 0.1
+            || abs(nsView.outerRadius - outerRadius) > 0.1
+            || nsView.isDark != isDark {
             nsView.innerRadius = innerRadius
             nsView.outerRadius = outerRadius
+            nsView.isDark = isDark
         }
         nsView.scheduleCrystalTune()
     }
@@ -51,6 +56,7 @@ final class CrystalRingGlassView: NSGlassEffectView {
     var outerRadius: CGFloat = 0 {
         didSet { updateRingPath() }
     }
+    var isDark: Bool = false
 
     private var lastPathBounds: CGRect = .zero
     private var lastInnerR: CGFloat = -1
@@ -137,6 +143,7 @@ final class CrystalRingGlassView: NSGlassEffectView {
     private var lastTunedBackdropID: ObjectIdentifier?
     private var lastTunedRingWidth: CGFloat = -1
     private var lastTunedSublayerCount: Int = -1
+    private var lastTunedIsDark: Bool? = nil
 
     func scheduleCrystalTune() {
         let ringWidth = max(outerRadius - innerRadius, 40)
@@ -147,7 +154,8 @@ final class CrystalRingGlassView: NSGlassEffectView {
             let subCount = root.sublayers?.count ?? 0
             if lastTunedBackdropID == backdropID
                 && abs(lastTunedRingWidth - ringWidth) <= 0.1
-                && lastTunedSublayerCount == subCount {
+                && lastTunedSublayerCount == subCount
+                && lastTunedIsDark == isDark {
                 return
             }
         } else {
@@ -182,19 +190,21 @@ final class CrystalRingGlassView: NSGlassEffectView {
         if let backdropID,
            lastTunedBackdropID == backdropID,
            abs(lastTunedRingWidth - ringWidth) <= 0.1,
-           lastTunedSublayerCount == subCount {
+           lastTunedSublayerCount == subCount,
+           lastTunedIsDark == isDark {
             return
         }
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        Self.tuneLayerTree(root, ringWidth: ringWidth)
+        Self.tuneLayerTree(root, ringWidth: ringWidth, isDark: isDark)
         CATransaction.commit()
 
         if let backdropID {
             lastTunedBackdropID = backdropID
             lastTunedRingWidth = ringWidth
             lastTunedSublayerCount = subCount
+            lastTunedIsDark = isDark
         }
     }
 
@@ -231,7 +241,7 @@ final class CrystalRingGlassView: NSGlassEffectView {
         }
     }
 
-    private static func tuneLayerTree(_ layer: CALayer, ringWidth: CGFloat) {
+    private static func tuneLayerTree(_ layer: CALayer, ringWidth: CGFloat, isDark: Bool) {
         let className = String(describing: type(of: layer))
         let halfWidth = Double(ringWidth * 0.5)
 
@@ -265,25 +275,33 @@ final class CrystalRingGlassView: NSGlassEffectView {
 
                     // Minimal crystal body tint (variant 11 defaults faceOp=0; 0.25 adds subtle depth
                     // without washing out underlying Finder blues & photos).
-                    setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputFaceOpacity", value: 0.25)
+                    setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputFaceOpacity", value: isDark ? 0.42 : 0.25)
                     setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputFaceColorMatrixWhite", value: 1.0)
                     setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputFaceColorMatrixBlack", value: 0.0)
-                    setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputFaceColorMatrixSaturation", value: 1.25)
-                    setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputFaceColorMatrixFillColor", value: CGColor(red: 0.90, green: 0.93, blue: 0.96, alpha: 0.06))
+                    setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputFaceColorMatrixSaturation", value: isDark ? 1.10 : 1.25)
+                    setFilterKeyPath(
+                        layer: layer,
+                        filterName: name,
+                        inputKeys: keys,
+                        key: "inputFaceColorMatrixFillColor",
+                        value: isDark
+                            ? CGColor(red: 0.08, green: 0.08, blue: 0.09, alpha: 0.30)
+                            : CGColor(red: 0.90, green: 0.93, blue: 0.96, alpha: 0.06)
+                    )
 
                     // Soft ring-shaped elevation shadow & crisp inner-rim occlusion.
                     setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputShadowOffset", value: NSValue(size: NSSize(width: 0, height: 6)))
                     setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputShadowAmount", value: 55.0)
                     setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputShadowHeight", value: 0.0)
-                    setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputShadowOpacity", value: 0.08)
+                    setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputShadowOpacity", value: isDark ? 0.28 : 0.08)
                     setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputShadowRadius", value: 10.0)
                     setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputRingShadowOffset", value: 9.0)
                     setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputRingShadowStrokeWidth", value: 3.0)
                     setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputRingShadowBlurRadius", value: 4.0)
-                    setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputRingShadowOpacity", value: 0.16)
+                    setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputRingShadowOpacity", value: isDark ? 0.28 : 0.16)
 
                     // Internal specular edge response.
-                    setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputKeyFillHighlightAmount", value: 0.65)
+                    setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputKeyFillHighlightAmount", value: isDark ? 0.22 : 0.65)
                     setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputKeyFillHighlightHeight", value: 1.2)
                 }
             }
@@ -294,15 +312,14 @@ final class CrystalRingGlassView: NSGlassEffectView {
             let effectObj = effect as AnyObject
             let effectName = String(describing: type(of: effect))
             if effectName == "CASDFGradientEffect" {
-                // Light cool-silver carved lip so the ring reads bright and transparent.
-                layer.opacity = 0.34
+                layer.opacity = isDark ? 0.18 : 0.34
             } else if effectName == "CASDFKeyFillHighlightEffect" {
-                setIfSupported(effectObj, key: "keyColor", value: CGColor(red: 1, green: 1, blue: 1, alpha: 0.92))
-                setIfSupported(effectObj, key: "fillColor", value: CGColor(red: 1, green: 1, blue: 1, alpha: 0.80))
+                setIfSupported(effectObj, key: "keyColor", value: CGColor(red: 1, green: 1, blue: 1, alpha: isDark ? 0.34 : 0.92))
+                setIfSupported(effectObj, key: "fillColor", value: CGColor(red: 1, green: 1, blue: 1, alpha: isDark ? 0.24 : 0.80))
                 setIfSupported(effectObj, key: "keyHeight", value: 3.6)
                 setIfSupported(effectObj, key: "fillHeight", value: 3.6)
-                setIfSupported(effectObj, key: "keyAmount", value: 0.72)
-                setIfSupported(effectObj, key: "fillAmount", value: 0.62)
+                setIfSupported(effectObj, key: "keyAmount", value: isDark ? 0.28 : 0.72)
+                setIfSupported(effectObj, key: "fillAmount", value: isDark ? 0.22 : 0.62)
                 setIfSupported(effectObj, key: "keyAngle", value: -0.9)
                 setIfSupported(effectObj, key: "fillAngle", value: 2.24)
                 setIfSupported(effectObj, key: "curvature", value: 1.0)
@@ -311,7 +328,7 @@ final class CrystalRingGlassView: NSGlassEffectView {
         }
 
         for sub in layer.sublayers ?? [] {
-            tuneLayerTree(sub, ringWidth: ringWidth)
+            tuneLayerTree(sub, ringWidth: ringWidth, isDark: isDark)
         }
     }
 }

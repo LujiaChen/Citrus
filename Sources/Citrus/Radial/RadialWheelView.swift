@@ -89,6 +89,7 @@ final class RadialWheelState: ObservableObject {
 }
 
 private struct RadialSliceCell: View {
+    @Environment(\.colorScheme) private var colorScheme
     let item: WheelItem
     let index: Int
     let totalCount: Int
@@ -139,6 +140,28 @@ private struct RadialSliceCell: View {
                     )
                     .overlay(shape.stroke(accentBottom.opacity(0.35), lineWidth: 0.5))
                     .shadow(color: accentBottom.opacity(0.32), radius: 6, y: 2)
+            } else if colorScheme == .dark {
+                // Smoky translucent dark-glass wedges for Dark Mode (matching Tangerine).
+                shape
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                Color(white: 0.24).opacity(wheelStyle == .glass ? 0.78 : 0.94),
+                                Color(white: 0.18).opacity(wheelStyle == .glass ? 0.72 : 0.88)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                    .overlay(
+                        shape
+                            .stroke(Color.white.opacity(wheelStyle == .glass ? 0.14 : 0.10), lineWidth: 0.85)
+                            .clipShape(shape)
+                    )
+                    .overlay(
+                        shape.stroke(Color.black.opacity(wheelStyle == .glass ? 0.45 : 0.30), lineWidth: 0.65)
+                    )
+                    .shadow(color: Color.black.opacity(wheelStyle == .glass ? 0.28 : 0.16), radius: 2.4, y: 1.0)
             } else {
                 // Ceramic pearl-white wedges lifted off the cool silver-gray glass tray with a
                 // crisp inner bevel, subtle outline, and soft elevation shadow.
@@ -178,7 +201,7 @@ private struct RadialSliceCell: View {
 
     @ViewBuilder
     private var labelView: some View {
-        let ink = isHovered ? Color.white : Color(white: 0.09)
+        let ink = isHovered ? Color.white : (colorScheme == .dark ? Color.white.opacity(0.94) : Color(white: 0.09))
         let maxLabelWidth = max(36, diameter * (totalCount >= 8 ? 0.18 : 0.21))
         if isConversionWheel {
             Text(item.label)
@@ -205,6 +228,7 @@ private struct RadialSliceCell: View {
 }
 
 struct RadialWheelView: View {
+    @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var state: RadialWheelState
 
     var body: some View {
@@ -227,7 +251,7 @@ struct RadialWheelView: View {
                 // (`scale=1`, `blur=0`, strong meniscus refraction, chromatic aberration, active
                 // SDF specular highlights), safely falling back to public SwiftUI `.glassEffect`.
                 if NativeGlassView.isCustomCrystalSupported {
-                    NativeGlassView(innerRadius: innerR, outerRadius: outerR)
+                    NativeGlassView(innerRadius: innerR, outerRadius: outerR, isDark: colorScheme == .dark)
                         .frame(width: glassCanvas, height: glassCanvas)
                         .position(x: d * 0.5, y: d * 0.5)
                 } else {
@@ -239,20 +263,20 @@ struct RadialWheelView: View {
                 // Crisp 2-layer cut-crystal bevel hugging both the outer rim and inner hole wall,
                 // keeping the exposed ~6pt crystal moat pure for unobstructed live refraction.
                 Circle()
-                    .strokeBorder(Color.white.opacity(0.92), lineWidth: 1.0)
+                    .strokeBorder(Color.white.opacity(colorScheme == .dark ? 0.16 : 0.92), lineWidth: colorScheme == .dark ? 0.8 : 1.0)
                     .frame(width: ringDiameter - 1.5, height: ringDiameter - 1.5)
                     .position(x: d * 0.5, y: d * 0.5)
                 Circle()
-                    .strokeBorder(Color.black.opacity(0.28), lineWidth: 0.68)
+                    .strokeBorder(Color.black.opacity(colorScheme == .dark ? 0.50 : 0.28), lineWidth: 0.68)
                     .frame(width: ringDiameter, height: ringDiameter)
                     .position(x: d * 0.5, y: d * 0.5)
 
                 Circle()
-                    .strokeBorder(Color.white.opacity(0.88), lineWidth: 0.95)
+                    .strokeBorder(Color.white.opacity(colorScheme == .dark ? 0.14 : 0.88), lineWidth: colorScheme == .dark ? 0.8 : 0.95)
                     .frame(width: innerR * 2 + 1.5, height: innerR * 2 + 1.5)
                     .position(x: d * 0.5, y: d * 0.5)
                 Circle()
-                    .strokeBorder(Color.black.opacity(0.28), lineWidth: 0.68)
+                    .strokeBorder(Color.black.opacity(colorScheme == .dark ? 0.50 : 0.28), lineWidth: 0.68)
                     .frame(width: innerR * 2, height: innerR * 2)
                     .position(x: d * 0.5, y: d * 0.5)
             } else {
