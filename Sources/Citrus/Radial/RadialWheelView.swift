@@ -107,7 +107,7 @@ private struct RadialSliceCell: View {
         let count = Double(max(totalCount, 1))
         let sliceAngle = 360.0 / count
         let baseGapDeg: Double = totalCount <= 4 ? 4.8 : (totalCount <= 6 ? 4.0 : 3.2)
-        let gapDeg: Double = colorScheme == .dark ? (baseGapDeg + 1.8) : baseGapDeg
+        let gapDeg: Double = colorScheme == .dark ? (baseGapDeg + 0.6) : baseGapDeg
         let startDeg = -90.0 + Double(index) * sliceAngle - sliceAngle * 0.5 + gapDeg * 0.5
         let endDeg = startDeg + sliceAngle - gapDeg
         let midRad = (startDeg + endDeg) * 0.5 * Double.pi / 180.0
@@ -142,21 +142,17 @@ private struct RadialSliceCell: View {
                     .overlay(shape.stroke(accentBottom.opacity(0.35), lineWidth: 0.5))
                     .shadow(color: accentBottom.opacity(0.32), radius: 6, y: 2)
             } else if colorScheme == .dark {
-                // Pixel-calibrated Dark Mode raised smoky-glass wedges (~61/255 over ~31/255 tray,
-                // delta +30 with ~90/255 top specular bevel matching Tangerine).
+                // Translucent smoky liquid-glass wedges matching Tangerine: let underlying
+                // CABackdropLayer refraction bleed through while keeping a crisp glass lip.
                 shape
-                    .fill(Color(white: 0.24).opacity(wheelStyle == .glass ? 0.88 : 0.95))
-                    .overlay(
-                        shape.fill(
-                            LinearGradient(
-                                colors: [
-                                    Color.white.opacity(0.12),
-                                    Color.white.opacity(0.02),
-                                    Color.black.opacity(0.08)
-                                ],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                Color(white: 0.26).opacity(wheelStyle == .glass ? 0.62 : 0.94),
+                                Color(white: 0.18).opacity(wheelStyle == .glass ? 0.56 : 0.90)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
                         )
                     )
                     .overlay(
@@ -164,21 +160,21 @@ private struct RadialSliceCell: View {
                             .stroke(
                                 LinearGradient(
                                     colors: [
-                                        Color.white.opacity(wheelStyle == .glass ? 0.30 : 0.20),
-                                        Color.white.opacity(wheelStyle == .glass ? 0.10 : 0.06),
-                                        Color.white.opacity(wheelStyle == .glass ? 0.06 : 0.04)
+                                        Color.white.opacity(wheelStyle == .glass ? 0.26 : 0.18),
+                                        Color.white.opacity(wheelStyle == .glass ? 0.08 : 0.06),
+                                        Color.white.opacity(wheelStyle == .glass ? 0.12 : 0.08)
                                     ],
                                     startPoint: .top,
                                     endPoint: .bottom
                                 ),
-                                lineWidth: 1.0
+                                lineWidth: 0.85
                             )
                             .clipShape(shape)
                     )
                     .overlay(
-                        shape.stroke(Color.black.opacity(0.55), lineWidth: 0.75)
+                        shape.stroke(Color.black.opacity(0.42), lineWidth: 0.6)
                     )
-                    .shadow(color: Color.black.opacity(0.45), radius: 3.5, x: 0, y: 2.0)
+                    .shadow(color: Color.black.opacity(0.35), radius: 2.5, x: 0, y: 1.5)
             } else {
                 // Ceramic pearl-white wedges lifted off the cool silver-gray glass tray with a
                 // crisp inner bevel, subtle outline, and soft elevation shadow.
@@ -287,32 +283,32 @@ struct RadialWheelView: View {
                     Circle()
                         .strokeBorder(
                             LinearGradient(
-                                colors: [Color.white.opacity(0.28), Color.white.opacity(0.06), Color.white.opacity(0.20)],
+                                colors: [Color.white.opacity(0.16), Color.white.opacity(0.04), Color.white.opacity(0.10)],
                                 startPoint: .top,
                                 endPoint: .bottom
                             ),
-                            lineWidth: 0.65
+                            lineWidth: 0.5
                         )
                         .frame(width: ringDiameter - 1.0, height: ringDiameter - 1.0)
                         .position(x: d * 0.5, y: d * 0.5)
                     Circle()
-                        .strokeBorder(Color.black.opacity(0.45), lineWidth: 0.6)
+                        .strokeBorder(Color.black.opacity(0.45), lineWidth: 0.55)
                         .frame(width: ringDiameter, height: ringDiameter)
                         .position(x: d * 0.5, y: d * 0.5)
 
                     Circle()
                         .strokeBorder(
                             LinearGradient(
-                                colors: [Color.white.opacity(0.22), Color.white.opacity(0.05), Color.white.opacity(0.16)],
+                                colors: [Color.white.opacity(0.14), Color.white.opacity(0.03), Color.white.opacity(0.09)],
                                 startPoint: .top,
                                 endPoint: .bottom
                             ),
-                            lineWidth: 0.55
+                            lineWidth: 0.5
                         )
                         .frame(width: innerR * 2 + 1.0, height: innerR * 2 + 1.0)
                         .position(x: d * 0.5, y: d * 0.5)
                     Circle()
-                        .strokeBorder(Color.black.opacity(0.45), lineWidth: 0.6)
+                        .strokeBorder(Color.black.opacity(0.45), lineWidth: 0.55)
                         .frame(width: innerR * 2, height: innerR * 2)
                         .position(x: d * 0.5, y: d * 0.5)
                 } else {

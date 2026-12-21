@@ -301,8 +301,8 @@ final class CrystalRingGlassView: NSGlassEffectView {
                     setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputRingShadowOpacity", value: isDark ? 0.12 : 0.16)
 
                     // Internal specular edge response.
-                    setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputKeyFillHighlightAmount", value: isDark ? 0.65 : 0.65)
-                    setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputKeyFillHighlightHeight", value: 1.2)
+                    setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputKeyFillHighlightAmount", value: isDark ? 0.22 : 0.65)
+                    setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputKeyFillHighlightHeight", value: isDark ? 1.0 : 1.2)
                 }
             }
         }
@@ -312,14 +312,14 @@ final class CrystalRingGlassView: NSGlassEffectView {
             let effectObj = effect as AnyObject
             let effectName = String(describing: type(of: effect))
             if effectName == "CASDFGradientEffect" {
-                layer.opacity = isDark ? 0.18 : 0.34
+                layer.opacity = isDark ? 0.12 : 0.34
             } else if effectName == "CASDFKeyFillHighlightEffect" {
-                setIfSupported(effectObj, key: "keyColor", value: CGColor(red: 1, green: 1, blue: 1, alpha: isDark ? 0.38 : 0.92))
-                setIfSupported(effectObj, key: "fillColor", value: CGColor(red: 1, green: 1, blue: 1, alpha: isDark ? 0.14 : 0.80))
-                setIfSupported(effectObj, key: "keyHeight", value: 3.6)
-                setIfSupported(effectObj, key: "fillHeight", value: 3.6)
-                setIfSupported(effectObj, key: "keyAmount", value: isDark ? 0.70 : 0.72)
-                setIfSupported(effectObj, key: "fillAmount", value: isDark ? 0.30 : 0.62)
+                setIfSupported(effectObj, key: "keyColor", value: CGColor(red: 1, green: 1, blue: 1, alpha: isDark ? 0.18 : 0.92))
+                setIfSupported(effectObj, key: "fillColor", value: CGColor(red: 1, green: 1, blue: 1, alpha: isDark ? 0.08 : 0.80))
+                setIfSupported(effectObj, key: "keyHeight", value: isDark ? 2.2 : 3.6)
+                setIfSupported(effectObj, key: "fillHeight", value: isDark ? 2.2 : 3.6)
+                setIfSupported(effectObj, key: "keyAmount", value: isDark ? 0.32 : 0.72)
+                setIfSupported(effectObj, key: "fillAmount", value: isDark ? 0.16 : 0.62)
                 setIfSupported(effectObj, key: "keyAngle", value: -0.9)
                 setIfSupported(effectObj, key: "fillAngle", value: 2.24)
                 setIfSupported(effectObj, key: "curvature", value: 1.0)
