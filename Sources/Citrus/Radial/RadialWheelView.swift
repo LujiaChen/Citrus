@@ -106,7 +106,8 @@ private struct RadialSliceCell: View {
     var body: some View {
         let count = Double(max(totalCount, 1))
         let sliceAngle = 360.0 / count
-        let gapDeg: Double = totalCount <= 4 ? 4.8 : (totalCount <= 6 ? 4.0 : 3.2)
+        let baseGapDeg: Double = totalCount <= 4 ? 4.8 : (totalCount <= 6 ? 4.0 : 3.2)
+        let gapDeg: Double = colorScheme == .dark ? (baseGapDeg + 1.8) : baseGapDeg
         let startDeg = -90.0 + Double(index) * sliceAngle - sliceAngle * 0.5 + gapDeg * 0.5
         let endDeg = startDeg + sliceAngle - gapDeg
         let midRad = (startDeg + endDeg) * 0.5 * Double.pi / 180.0
@@ -141,27 +142,43 @@ private struct RadialSliceCell: View {
                     .overlay(shape.stroke(accentBottom.opacity(0.35), lineWidth: 0.5))
                     .shadow(color: accentBottom.opacity(0.32), radius: 6, y: 2)
             } else if colorScheme == .dark {
-                // Smoky translucent dark-glass wedges for Dark Mode (matching Tangerine).
+                // Pixel-calibrated Dark Mode raised smoky-glass wedges (~61/255 over ~31/255 tray,
+                // delta +30 with ~90/255 top specular bevel matching Tangerine).
                 shape
-                    .fill(
-                        LinearGradient(
-                            colors: [
-                                Color(white: 0.24).opacity(wheelStyle == .glass ? 0.78 : 0.94),
-                                Color(white: 0.18).opacity(wheelStyle == .glass ? 0.72 : 0.88)
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
+                    .fill(Color(white: 0.24).opacity(wheelStyle == .glass ? 0.88 : 0.95))
+                    .overlay(
+                        shape.fill(
+                            LinearGradient(
+                                colors: [
+                                    Color.white.opacity(0.12),
+                                    Color.white.opacity(0.02),
+                                    Color.black.opacity(0.08)
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
                         )
                     )
                     .overlay(
                         shape
-                            .stroke(Color.white.opacity(wheelStyle == .glass ? 0.14 : 0.10), lineWidth: 0.85)
+                            .stroke(
+                                LinearGradient(
+                                    colors: [
+                                        Color.white.opacity(wheelStyle == .glass ? 0.30 : 0.20),
+                                        Color.white.opacity(wheelStyle == .glass ? 0.10 : 0.06),
+                                        Color.white.opacity(wheelStyle == .glass ? 0.06 : 0.04)
+                                    ],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                ),
+                                lineWidth: 1.0
+                            )
                             .clipShape(shape)
                     )
                     .overlay(
-                        shape.stroke(Color.black.opacity(wheelStyle == .glass ? 0.45 : 0.30), lineWidth: 0.65)
+                        shape.stroke(Color.black.opacity(0.55), lineWidth: 0.75)
                     )
-                    .shadow(color: Color.black.opacity(wheelStyle == .glass ? 0.28 : 0.16), radius: 2.4, y: 1.0)
+                    .shadow(color: Color.black.opacity(0.45), radius: 3.5, x: 0, y: 2.0)
             } else {
                 // Ceramic pearl-white wedges lifted off the cool silver-gray glass tray with a
                 // crisp inner bevel, subtle outline, and soft elevation shadow.
@@ -190,6 +207,10 @@ private struct RadialSliceCell: View {
             }
 
             labelView
+                .shadow(
+                    color: colorScheme == .dark && !isHovered ? Color.black.opacity(0.40) : .clear,
+                    radius: 1.5, x: 0, y: 1.0
+                )
                 .position(
                     x: diameter * 0.5 + CGFloat(cos(midRad)) * labelR,
                     y: diameter * 0.5 + CGFloat(sin(midRad)) * labelR
@@ -262,23 +283,57 @@ struct RadialWheelView: View {
 
                 // Crisp 2-layer cut-crystal bevel hugging both the outer rim and inner hole wall,
                 // keeping the exposed ~6pt crystal moat pure for unobstructed live refraction.
-                Circle()
-                    .strokeBorder(Color.white.opacity(colorScheme == .dark ? 0.16 : 0.92), lineWidth: colorScheme == .dark ? 0.8 : 1.0)
-                    .frame(width: ringDiameter - 1.5, height: ringDiameter - 1.5)
-                    .position(x: d * 0.5, y: d * 0.5)
-                Circle()
-                    .strokeBorder(Color.black.opacity(colorScheme == .dark ? 0.50 : 0.28), lineWidth: 0.68)
-                    .frame(width: ringDiameter, height: ringDiameter)
-                    .position(x: d * 0.5, y: d * 0.5)
+                if colorScheme == .dark {
+                    Circle()
+                        .strokeBorder(
+                            LinearGradient(
+                                colors: [Color.white.opacity(0.28), Color.white.opacity(0.06), Color.white.opacity(0.20)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            lineWidth: 0.65
+                        )
+                        .frame(width: ringDiameter - 1.0, height: ringDiameter - 1.0)
+                        .position(x: d * 0.5, y: d * 0.5)
+                    Circle()
+                        .strokeBorder(Color.black.opacity(0.45), lineWidth: 0.6)
+                        .frame(width: ringDiameter, height: ringDiameter)
+                        .position(x: d * 0.5, y: d * 0.5)
 
-                Circle()
-                    .strokeBorder(Color.white.opacity(colorScheme == .dark ? 0.14 : 0.88), lineWidth: colorScheme == .dark ? 0.8 : 0.95)
-                    .frame(width: innerR * 2 + 1.5, height: innerR * 2 + 1.5)
-                    .position(x: d * 0.5, y: d * 0.5)
-                Circle()
-                    .strokeBorder(Color.black.opacity(colorScheme == .dark ? 0.50 : 0.28), lineWidth: 0.68)
-                    .frame(width: innerR * 2, height: innerR * 2)
-                    .position(x: d * 0.5, y: d * 0.5)
+                    Circle()
+                        .strokeBorder(
+                            LinearGradient(
+                                colors: [Color.white.opacity(0.22), Color.white.opacity(0.05), Color.white.opacity(0.16)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            lineWidth: 0.55
+                        )
+                        .frame(width: innerR * 2 + 1.0, height: innerR * 2 + 1.0)
+                        .position(x: d * 0.5, y: d * 0.5)
+                    Circle()
+                        .strokeBorder(Color.black.opacity(0.45), lineWidth: 0.6)
+                        .frame(width: innerR * 2, height: innerR * 2)
+                        .position(x: d * 0.5, y: d * 0.5)
+                } else {
+                    Circle()
+                        .strokeBorder(Color.white.opacity(0.92), lineWidth: 1.0)
+                        .frame(width: ringDiameter - 1.5, height: ringDiameter - 1.5)
+                        .position(x: d * 0.5, y: d * 0.5)
+                    Circle()
+                        .strokeBorder(Color.black.opacity(0.28), lineWidth: 0.68)
+                        .frame(width: ringDiameter, height: ringDiameter)
+                        .position(x: d * 0.5, y: d * 0.5)
+
+                    Circle()
+                        .strokeBorder(Color.white.opacity(0.88), lineWidth: 0.95)
+                        .frame(width: innerR * 2 + 1.5, height: innerR * 2 + 1.5)
+                        .position(x: d * 0.5, y: d * 0.5)
+                    Circle()
+                        .strokeBorder(Color.black.opacity(0.28), lineWidth: 0.68)
+                        .frame(width: innerR * 2, height: innerR * 2)
+                        .position(x: d * 0.5, y: d * 0.5)
+                }
             } else {
                 ringOutline
                     .fill(.ultraThinMaterial)
