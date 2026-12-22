@@ -18,6 +18,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
 
+        // Ask ffmpeg for its encoder list now so the first wheel does not wait on it.
+        Task.detached(priority: .utility) { _ = ConversionEngine.currentFFmpegCapabilities() }
+
         // Start silent background drag monitoring immediately (no menu bar icon!).
         DragMonitor.shared.start()
 

@@ -311,11 +311,14 @@ enum ToolsEngine {
 
     // MARK: - Video -> High-Quality GIF & Snapshot
 
-    static func videoToGIF(source: URL) throws -> URL {
+    static func videoToGIF(source: URL, destination: URL? = nil) throws -> URL {
         guard let ffmpeg = ToolLocator.ffmpeg else {
             throw ConversionError.missingTool("ffmpeg (brew install ffmpeg)")
         }
-        let dest = uniqueOutputURL(for: source, suffix: "", newExtension: "gif")
+        // Reserved atomically so same-named clips in one batch cannot overwrite each other.
+        let dest = try destination ?? ConversionEngine.reserveUniqueOutputURL(for: source, newExtension: "gif")
+        var succeeded = false
+        defer { if !succeeded { try? FileManager.default.removeItem(at: dest) } }
         let duration = probeDurationSeconds(source: source)
 
         let fileProgress = FinderFileProgress(fileURL: dest)
@@ -331,6 +334,7 @@ enum ToolsEngine {
                 durationSeconds: duration,
                 onProgress: { fileProgress.update(fraction: $0) }
             )
+            succeeded = true
             return dest
         }
 
@@ -350,6 +354,7 @@ enum ToolsEngine {
             durationSeconds: duration,
             onProgress: { fileProgress.update(fraction: $0) }
         )
+        succeeded = true
         return dest
     }
 

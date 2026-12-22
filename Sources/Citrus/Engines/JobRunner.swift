@@ -38,7 +38,8 @@ final class JobRunner {
 
             let reservedPairs: [(source: URL, reserved: URL?)] = uniqueURLs.map { url in
                 let sourceFormat = FileFormat.detect(from: url)
-                let skipPreReserve = (sourceFormat == .pdf && (target == .jpg || target == .png)) || target == .gif
+                // Multipage PDFs write into a folder, so they allocate their own names.
+                let skipPreReserve = sourceFormat == .pdf && (target == .jpg || target == .png)
                 if skipPreReserve {
                     return (url, nil)
                 }
@@ -86,7 +87,15 @@ final class JobRunner {
                                     reservedDestination: reserved
                                 )
                                 if replaceOriginal && outputsAreValid(result.outputURLs) {
-                                    try? FileManager.default.trashItem(at: url, resultingItemURL: nil)
+                                    if ReplacePolicy.canReplace(source: url, target: target, outputs: result.outputURLs) {
+                                        do {
+                                            try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+                                        } catch {
+                                            return (result.outputURLs, "\(url.lastPathComponent): converted, but the original could not be moved to the Trash (\(error.localizedDescription))")
+                                        }
+                                    } else {
+                                        DebugLog.write("Kept original \(url.lastPathComponent): \(target.label) does not carry all of its content")
+                                    }
                                 }
                                 return (result.outputURLs, nil)
                             } catch {
@@ -134,7 +143,7 @@ final class JobRunner {
                         summary = "\(finalFailures.count) failed (\(finalProduced.count) succeeded). First: \(finalFailures[0])"
                     }
                     NativeNotifier.notifyError(
-                        title: "Conversion failed",
+                        title: finalProduced.count == total ? "Conversion finished with problems" : "Conversion failed",
                         message: summary
                     )
                 }

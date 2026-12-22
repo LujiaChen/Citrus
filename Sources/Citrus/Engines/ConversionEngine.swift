@@ -234,7 +234,7 @@ enum ConversionEngine {
         do {
             try runProcess(
                 executable: "/usr/bin/zip",
-                arguments: ["-r", "-q", "-y", "-D", "-nw", dest.path, "."],
+                arguments: ["-r", "-q", "-y", "-nw", dest.path, "."],
                 currentDirectory: tempDir
             )
         } catch {
@@ -397,10 +397,22 @@ enum ConversionEngine {
             throw ConversionError.missingTool("pandoc (brew install pandoc)")
         }
 
+        // pandoc has no plain-text reader, so hand it escaped HTML that keeps the text literal.
+        var input = source
+        var tempHTML: URL?
+        if sourceFormat == .txt {
+            let url = FileManager.default.temporaryDirectory
+                .appendingPathComponent("citrus_txt_\(UUID().uuidString).html")
+            try plainTextHTML(from: source).write(to: url, atomically: true, encoding: .utf8)
+            tempHTML = url
+            input = url
+        }
+        defer { if let tempHTML { try? FileManager.default.removeItem(at: tempHTML) } }
+
         let fromFormat: String = {
             switch sourceFormat {
             case .md: return "markdown"
-            case .txt: return "plain"
+            case .txt: return "html"
             case .html: return "html"
             case .epub: return "epub"
             case .docx: return "docx"
@@ -423,7 +435,11 @@ enum ConversionEngine {
         if target == .html || target == .epub {
             args.append("--standalone")
         }
-        args.append(source.path)
+        if sourceFormat == .txt {
+            let title = source.deletingPathExtension().lastPathComponent
+            args += ["--metadata", "\(target == .epub ? "title" : "pagetitle")=\(title)"]
+        }
+        args.append(input.path)
 
         try runProcess(executable: pandoc, arguments: args)
 
@@ -433,6 +449,26 @@ enum ConversionEngine {
             try? FileManager.default.removeItem(at: destination)
             throw ConversionError.ioFailed("pandoc produced an empty file for \(source.lastPathComponent)")
         }
+    }
+
+    private static func plainTextHTML(from source: URL) throws -> String {
+        let data = try Data(contentsOf: source)
+        let text = (String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) ?? "")
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+        let paragraphs = text.components(separatedBy: "\n\n").map { block -> String in
+            let lines = block.components(separatedBy: "\n").map { line -> String in
+                let indent = line.prefix { $0 == " " || $0 == "\t" }
+                let rest = line.dropFirst(indent.count)
+                    .replacingOccurrences(of: "&", with: "&amp;")
+                    .replacingOccurrences(of: "<", with: "&lt;")
+                    .replacingOccurrences(of: ">", with: "&gt;")
+                return String(repeating: "&nbsp;", count: indent.reduce(0) { $0 + ($1 == "\t" ? 4 : 1) }) + rest
+            }
+            return "<p>" + lines.joined(separator: "<br />\n") + "</p>"
+        }
+        return "<!DOCTYPE html><html><head><meta charset=\"utf-8\"></head><body>\n"
+            + paragraphs.joined(separator: "\n") + "\n</body></html>\n"
     }
 
     private static let pagesScriptLock = NSLock()
@@ -636,9 +672,13 @@ enum ConversionEngine {
         default: targetUTType = nil
         }
 
+        if sourceFormat == .svg {
+            try renderSVG(source: source, to: target, utType: targetUTType, destination: dest, jpegQuality: jpegQuality)
+            return dest
+        }
+
         // Prefer native ImageIO when source isn't SVG and destination UTI is supported.
-        if sourceFormat != .svg,
-           let utType = targetUTType,
+        if let utType = targetUTType,
            supportedDestinationUTIs.contains(utType.identifier),
            let imageSource = CGImageSourceCreateWithURL(source as CFURL, nil),
            let cgImage = preserveMetadata
@@ -673,7 +713,7 @@ enum ConversionEngine {
             try? FileManager.default.removeItem(at: dest)
         }
 
-        // Fallback to ffmpeg (SVG inputs, WebP encoding, or ImageIO decode/encode failure).
+        // Fallback to ffmpeg (WebP encoding, or ImageIO decode/encode failure).
         guard let ffmpeg = ToolLocator.ffmpeg else {
             if let utType = targetUTType, !supportedDestinationUTIs.contains(utType.identifier) {
                 throw ConversionError.missingTool("ffmpeg (required for \(target.label) encoding)")
@@ -696,6 +736,49 @@ enum ConversionEngine {
         args.append(dest.path)
         try runProcess(executable: ffmpeg, arguments: args)
         return dest
+    }
+
+    /// ffmpeg is usually built without an SVG decoder, so AppKit rasterises at the document's own size.
+    private static func renderSVG(source: URL, to target: FileFormat, utType: UTType?, destination: URL, jpegQuality: Double) throws {
+        let failure = ConversionError.ioFailed("Could not render \(source.lastPathComponent)")
+        guard let image = NSImage(contentsOf: source), image.size.width > 0, image.size.height > 0 else { throw failure }
+        let scale = min(1.0, 8192.0 / max(image.size.width, image.size.height))
+        let width = max(1, Int((image.size.width * scale).rounded()))
+        let height = max(1, Int((image.size.height * scale).rounded()))
+        let alpha: CGImageAlphaInfo = target == .jpg ? .noneSkipLast : .premultipliedLast
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                  bytesPerRow: 0, space: space, bitmapInfo: alpha.rawValue) else { throw failure }
+        let rect = CGRect(x: 0, y: 0, width: width, height: height)
+        if target == .jpg {
+            ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+            ctx.fill(rect)
+        }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
+        image.draw(in: rect)
+        NSGraphicsContext.restoreGraphicsState()
+        guard let rendered = ctx.makeImage() else { throw failure }
+
+        func write(_ type: UTType, to url: URL) throws {
+            guard let out = CGImageDestinationCreateWithURL(url as CFURL, type.identifier as CFString, 1, nil) else { throw failure }
+            let props = [kCGImageDestinationLossyCompressionQuality: jpegQuality] as CFDictionary
+            CGImageDestinationAddImage(out, rendered, props)
+            guard CGImageDestinationFinalize(out) else { throw failure }
+        }
+
+        if let utType, supportedDestinationUTIs.contains(utType.identifier) {
+            try write(utType, to: destination)
+            return
+        }
+        guard let ffmpeg = ToolLocator.ffmpeg else {
+            throw ConversionError.missingTool("ffmpeg (required for \(target.label) encoding)")
+        }
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent("citrus_svg_\(UUID().uuidString).png")
+        defer { try? FileManager.default.removeItem(at: temp) }
+        try write(.png, to: temp)
+        try runProcess(executable: ffmpeg, arguments: ["-nostdin", "-loglevel", "error", "-y", "-i", temp.path,
+                                                       "-q:v", "\(Int((jpegQuality * 100).rounded()))", destination.path])
     }
 
     private static func convertImageToPDF(source: URL, reservedDestination: URL? = nil) throws -> URL {
@@ -833,9 +916,33 @@ enum ConversionEngine {
     // MARK: - Video & Audio (FFmpeg)
 
     struct FFmpegCapabilities: Sendable {
-        let hasH264VT: Bool
-        let hasHEVCVT: Bool
-        let hasAACAT: Bool
+        var hasH264VT = false
+        var hasHEVCVT = false
+        var hasAACAT = false
+        var hasX264 = false
+        var hasX265 = false
+        var hasVP9 = false
+        var hasOpus = false
+        var hasVorbis = false
+        var hasMP3 = false
+        var hasWebP = false
+    }
+
+    /// Whether this Mac can actually encode `target`. With no ffmpeg at all, media slices stay
+    /// visible so the failure can say what to install.
+    static func canProduce(_ target: FileFormat) -> Bool {
+        if target == .webp && supportsImageIODestination(UTType.webP.identifier) { return true }
+        guard ToolLocator.ffmpeg != nil else { return target != .webp }
+        let caps = currentFFmpegCapabilities()
+        switch target {
+        case .webp: return caps.hasWebP
+        case .mp3: return caps.hasMP3
+        case .ogg: return caps.hasVorbis || caps.hasOpus
+        case .opus: return caps.hasOpus
+        case .webm: return caps.hasVP9 && caps.hasOpus
+        case .mp4, .mov: return caps.hasH264VT || caps.hasX264
+        default: return true
+        }
     }
 
     private static let ffmpegCapsLock = NSLock()
@@ -843,7 +950,7 @@ enum ConversionEngine {
 
     static func currentFFmpegCapabilities() -> FFmpegCapabilities {
         guard let ffmpeg = ToolLocator.ffmpeg else {
-            return FFmpegCapabilities(hasH264VT: false, hasHEVCVT: false, hasAACAT: false)
+            return FFmpegCapabilities()
         }
         let attrs = try? FileManager.default.attributesOfItem(atPath: ffmpeg)
         let mtime = (attrs?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
@@ -864,7 +971,7 @@ enum ConversionEngine {
         let out = Pipe()
         proc.standardOutput = out
         guard (try? proc.run()) != nil else {
-            return FFmpegCapabilities(hasH264VT: false, hasHEVCVT: false, hasAACAT: false)
+            return FFmpegCapabilities()
         }
         let data = out.fileHandleForReading.readDataToEndOfFile()
         proc.waitUntilExit()
@@ -872,7 +979,14 @@ enum ConversionEngine {
         let caps = FFmpegCapabilities(
             hasH264VT: text.contains("h264_videotoolbox"),
             hasHEVCVT: text.contains("hevc_videotoolbox"),
-            hasAACAT: text.contains("aac_at")
+            hasAACAT: text.contains("aac_at"),
+            hasX264: text.contains("libx264"),
+            hasX265: text.contains("libx265"),
+            hasVP9: text.contains("libvpx-vp9"),
+            hasOpus: text.contains("libopus"),
+            hasVorbis: text.contains("libvorbis"),
+            hasMP3: text.contains("libmp3lame"),
+            hasWebP: text.contains("libwebp")
         )
         ffmpegCapsLock.lock()
         cachedFFmpegCaps = (cacheKey, caps)
@@ -931,10 +1045,7 @@ enum ConversionEngine {
     private static func convertMediaWithFFmpeg(source: URL, to target: FileFormat, reservedDestination: URL? = nil) throws -> URL {
         // Unify GIF export through ToolsEngine's adaptive palette pipeline.
         if target == .gif {
-            if let reservedDestination {
-                try? FileManager.default.removeItem(at: reservedDestination)
-            }
-            return try ToolsEngine.videoToGIF(source: source)
+            return try ToolsEngine.videoToGIF(source: source, destination: reservedDestination)
         }
 
         guard let ffmpeg = ToolLocator.ffmpeg else {
@@ -976,7 +1087,9 @@ enum ConversionEngine {
         case .flac:
             primaryArgs = ["-nostdin", "-loglevel", "error", "-y", "-i", source.path, "-vn", "-codec:a", "flac", dest.path]
         case .ogg:
-            primaryArgs = ["-nostdin", "-loglevel", "error", "-y", "-i", source.path, "-vn", "-codec:a", "libvorbis", "-q:a", "5", dest.path]
+            // Ogg carries Opus too, for builds without libvorbis.
+            let oggCodec = caps.hasVorbis ? ["libvorbis", "-q:a", "5"] : ["libopus", "-b:a", "128k"]
+            primaryArgs = ["-nostdin", "-loglevel", "error", "-y", "-i", source.path, "-vn", "-codec:a"] + oggCodec + [dest.path]
         case .opus:
             primaryArgs = ["-nostdin", "-loglevel", "error", "-y", "-i", source.path, "-vn", "-codec:a", "libopus", "-b:a", "128k", dest.path]
         case .mp4:
@@ -1008,7 +1121,10 @@ enum ConversionEngine {
                            "-c:v", "libvpx-vp9", "-crf", "30", "-b:v", "0", "-row-mt", "1", "-deadline", "good", "-cpu-used", "4",
                            "-c:a", "libopus", dest.path]
         case .mkv:
-            primaryArgs = ["-nostdin", "-loglevel", "error", "-y", "-i", source.path, "-c", "copy", dest.path]
+            // Matroska cannot hold MP4 timed text, so rewrite it as SubRip.
+            let hasTimedText = MediaProbe.probe(source)?.subtitles.contains { $0.codec == "mov_text" } == true
+            primaryArgs = ["-nostdin", "-loglevel", "error", "-y", "-i", source.path, "-c", "copy"]
+                + (hasTimedText ? ["-c:s", "srt"] : []) + [dest.path]
         default:
             primaryArgs = ["-nostdin", "-loglevel", "error", "-y", "-i", source.path, dest.path]
         }

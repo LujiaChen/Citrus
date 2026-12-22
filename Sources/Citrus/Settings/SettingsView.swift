@@ -428,7 +428,8 @@ struct SettingsView: View {
                         toggleRow("Show results in Finder", isOn: $settings.revealInFinder)
                         VStack(alignment: .leading, spacing: 2) {
                             toggleRow("Replace original files", isOn: $settings.replaceOriginal)
-                            Text("When turned on, the original moves to the Trash.")
+                            Text("The original moves to the Trash, but is kept if the new file can't hold everything in it.")
+                                .fixedSize(horizontal: false, vertical: true)
                                 .font(.system(size: 11))
                                 .foregroundStyle(.secondary)
                                 .padding(.leading, 23)
@@ -630,7 +631,7 @@ struct SettingsView: View {
                     Text("\(ui.selectedFormat.label) Settings")
                         .font(.system(size: 16, weight: .bold))
 
-                    let targets = ConversionMatrix.targets(for: ui.selectedFormat)
+                    let targets = ConversionMatrix.availableTargets(for: ui.selectedFormat)
                     if targets.isEmpty {
                         Text("Output format only.")
                             .font(.system(size: 11))
@@ -828,6 +829,14 @@ struct SettingsView: View {
                         engineRow("pandoc", path: ToolLocator.pandoc)
                         engineRow("LibreOffice", path: ToolLocator.libreOffice)
                         engineRow("Pages.app", path: ToolLocator.pagesApp)
+
+                        let unavailable = FileFormat.allCases.filter { !ConversionEngine.canProduce($0) }
+                        if !unavailable.isEmpty {
+                            Text("No encoder for \(unavailable.map(\.label).joined(separator: ", ")), so \(unavailable.count == 1 ? "it is" : "they are") hidden from the wheel.")
+                                .font(.system(size: 10))
+                                .foregroundStyle(.orange)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                 }
                 .padding(14)
@@ -924,6 +933,11 @@ struct SettingsView: View {
                                     Text("–")
                                         .font(.system(size: 10))
                                         .foregroundStyle(Color.primary.opacity(0.20))
+                                } else if ConversionMatrix.isImplemented(from: s, to: t) && !ConversionEngine.canProduce(t) {
+                                    Image(systemName: "exclamationmark.triangle")
+                                        .font(.system(size: 9, weight: .medium))
+                                        .foregroundStyle(.orange)
+                                        .help("The installed ffmpeg has no \(t.label) encoder")
                                 } else if ConversionMatrix.isImplemented(from: s, to: t) {
                                     Image(systemName: "checkmark")
                                         .font(.system(size: 10, weight: .semibold))

@@ -148,6 +148,11 @@ enum ConversionMatrix {
         return candidates.filter { $0 != source }
     }
 
+    /// `targets(for:)` minus anything the installed encoders cannot write.
+    static func availableTargets(for source: FileFormat) -> [FileFormat] {
+        targets(for: source).filter(ConversionEngine.canProduce)
+    }
+
     static func isImplemented(from source: FileFormat, to target: FileFormat) -> Bool {
         guard source != target else { return false }
         return targets(for: source).contains(target)
@@ -158,9 +163,9 @@ enum ConversionMatrix {
         guard !formats.isEmpty, formats.count == urls.count else { return [] }
         let uniqueSources = Array(Set(formats))
         guard let first = uniqueSources.first else { return [] }
-        var intersection = Set(targets(for: first))
+        var intersection = Set(availableTargets(for: first))
         for src in uniqueSources.dropFirst() {
-            let t = Set(targets(for: src))
+            let t = Set(availableTargets(for: src))
             intersection.formIntersection(t)
         }
         let ordered = targets(for: first)
