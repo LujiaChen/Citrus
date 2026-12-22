@@ -76,37 +76,121 @@ struct AnnularWedgeShape: Shape {
     }
 }
 
-/// Geometry shared by the painted wedges and the Dark Mode glass underneath them.
-enum RadialWedgeLayout {
-    static func shape(index: Int, count: Int, diameter: CGFloat, innerRadius: CGFloat, outerRadius: CGFloat, dark: Bool) -> AnnularWedgeShape {
+/// Radii of the clear-glass Dark Mode wheel, as fractions of its diameter.
+private enum GlassLayout {
+    static let hole: CGFloat = 0.166
+    static let wedgeInner: CGFloat = 0.192
+    static let wedgeOuter: CGFloat = 0.4675
+    static let rim: CGFloat = 0.494
+    static let gapDegrees = 3.0
+}
+
+extension AnnularWedgeShape {
+    /// Slice `index` of `count`, shared by the painted wedge and the glass underneath it.
+    static func slice(index: Int, count: Int, diameter: CGFloat, innerRadius: CGFloat, outerRadius: CGFloat, dark: Bool, pebble: Bool = false) -> AnnularWedgeShape {
         let sliceAngle = 360.0 / Double(max(count, 1))
         let baseGapDeg: Double = count <= 4 ? 4.8 : (count <= 6 ? 4.0 : 3.2)
         let darkGapDeg: Double = count <= 4 ? 2.8 : (count <= 6 ? 2.7 : 2.6)
-        let gapDeg = dark ? darkGapDeg : baseGapDeg
+        let gapDeg = pebble ? GlassLayout.gapDegrees : (dark ? darkGapDeg : baseGapDeg)
         let startDeg = -90.0 + Double(index) * sliceAngle - sliceAngle * 0.5 + gapDeg * 0.5
         let endDeg = startDeg + sliceAngle - gapDeg
         let sliceInset: CGFloat = dark ? max(5.8, diameter * 0.025) : 5.2
-        let sliceInnerR = innerRadius + sliceInset
-        let sliceOuterR = outerRadius - sliceInset
+        let sliceInnerR = pebble ? diameter * GlassLayout.wedgeInner : innerRadius + sliceInset
+        let sliceOuterR = pebble ? diameter * GlassLayout.wedgeOuter : outerRadius - sliceInset
         let band = max(sliceOuterR - sliceInnerR, 1)
         return AnnularWedgeShape(
             startAngle: .degrees(startDeg),
             endAngle: .degrees(endDeg),
             innerRadius: sliceInnerR,
             outerRadius: sliceOuterR,
-            outerCornerRadius: dark ? min(band * 0.21, diameter * 0.043) : band * 0.23,
-            innerCornerRadius: dark ? min(band * 0.10, diameter * 0.020) : band * 0.12
+            outerCornerRadius: pebble ? min(band * 0.30, diameter * 0.052) : (dark ? min(band * 0.21, diameter * 0.043) : band * 0.23),
+            innerCornerRadius: pebble ? min(band * 0.18, diameter * 0.030) : (dark ? min(band * 0.10, diameter * 0.020) : band * 0.12)
         )
     }
+}
 
-    /// Every Dark Mode wedge as one path centred on (0, 0).
-    static func darkPath(count: Int, diameter: CGFloat, innerRadius: CGFloat, outerRadius: CGFloat) -> Path {
-        var path = Path()
-        for index in 0..<count {
-            path.addPath(shape(index: index, count: count, diameter: diameter,
-                               innerRadius: innerRadius, outerRadius: outerRadius, dark: true).path(in: .zero))
+/// The clear donut under the wedges, slightly wider than the painted rings of the other styles.
+@available(macOS 26.0, *)
+private struct FrostedRing: View {
+    let diameter: CGFloat
+    let innerRadius: CGFloat
+
+    var body: some View {
+        let outer = diameter * GlassLayout.rim
+        let outline = CGMutablePath()
+        // Opposite windings, so the centre is a real hole with its own inner wall.
+        outline.addArc(center: .zero, radius: outer, startAngle: 0, endAngle: .pi * 2, clockwise: false)
+        outline.closeSubpath()
+        outline.move(to: CGPoint(x: innerRadius, y: 0))
+        outline.addArc(center: .zero, radius: innerRadius, startAngle: .pi * 2, endAngle: 0, clockwise: true)
+        outline.closeSubpath()
+        return LensGlassView(outline: outline, optics: .ring, scale: diameter / 370)
+            .frame(width: diameter + 36, height: diameter + 36)
+    }
+}
+
+/// All wedges as one piece of clear glass, or system frosted glass where it cannot be shaped.
+@available(macOS 26.0, *)
+private struct FrostedWedges: View {
+    let count: Int
+    let diameter: CGFloat
+    let innerRadius: CGFloat
+    let outerRadius: CGFloat
+
+    private func shape(_ index: Int) -> AnnularWedgeShape {
+        AnnularWedgeShape.slice(index: index, count: count, diameter: diameter,
+                                innerRadius: innerRadius, outerRadius: outerRadius, dark: true, pebble: true)
+    }
+
+    var body: some View {
+        if LensOptics.isSupported {
+            let square = CGRect(x: -diameter / 2, y: -diameter / 2, width: diameter, height: diameter)
+            let outline = CGMutablePath()
+            for index in 0..<count {
+                outline.addPath(shape(index).path(in: square).cgPath)
+            }
+            return AnyView(LensGlassView(outline: outline, optics: .wedge, scale: diameter / 370)
+                .frame(width: diameter + 36, height: diameter + 36))
         }
-        return path
+        return AnyView(GlassEffectContainer(spacing: 0) {
+            ZStack {
+                ForEach(0..<count, id: \.self) { index in
+                    Color.clear
+                        .frame(width: diameter, height: diameter)
+                        .glassEffect(.regular, in: shape(index))
+                }
+            }
+        }
+        .frame(width: diameter, height: diameter))
+    }
+}
+
+/// Total size of the dragged files, in the middle of the wheel.
+@available(macOS 26.0, *)
+private struct CenterPill: View {
+    let title: String
+    let diameter: CGFloat
+
+    var body: some View {
+        let size = CGSize(width: diameter * 0.275, height: diameter * 0.128)
+        let text = Text(title)
+            .font(.system(size: max(9, diameter * 0.041), weight: .semibold))
+            .foregroundStyle(Color.white.opacity(0.94))
+            .shadow(color: .black.opacity(0.45), radius: 2, y: 0.5)
+            .lineLimit(1)
+            .minimumScaleFactor(0.6)
+            .padding(.horizontal, 6)
+            .frame(width: size.width, height: size.height)
+        if LensOptics.isSupported {
+            let outline = CGPath(roundedRect: CGRect(x: -size.width / 2, y: -size.height / 2, width: size.width, height: size.height),
+                                 cornerWidth: size.height / 2, cornerHeight: size.height / 2, transform: nil)
+            text.background {
+                LensGlassView(outline: outline, optics: .pill, scale: diameter / 370)
+                    .frame(width: size.width + 36, height: size.height + 36)
+            }
+        } else {
+            text.glassEffect(.clear, in: Capsule())
+        }
     }
 }
 
@@ -133,18 +217,31 @@ private struct RadialSliceCell: View {
     let isHovered: Bool
     let wheelStyle: WheelStyle
     let isConversionWheel: Bool
-    let hasWedgeGlass: Bool
+    /// Dark glass: the wedge is real frosted glass underneath, so this only adds a faint lift and lip.
+    let isFrosted: Bool
 
     private let accentTop = Color(red: 1.0, green: 0.46, blue: 0.16)
     private let accentBottom = Color(red: 0.94, green: 0.28, blue: 0.08)
 
+    /// The clear-glass wheel draws two tools with different symbols.
+    private var symbolName: String {
+        guard isFrosted else { return item.iconName }
+        switch item.iconName {
+        case "pencil.tip.crop.circle": return "pencil.and.outline"
+        case "rectangle.on.rectangle": return "photo.artframe"
+        default: return item.iconName
+        }
+    }
+
     var body: some View {
-        let shape = RadialWedgeLayout.shape(
+        let shape = AnnularWedgeShape.slice(
             index: index, count: totalCount, diameter: diameter,
-            innerRadius: innerRadius, outerRadius: outerRadius, dark: colorScheme == .dark
+            innerRadius: innerRadius, outerRadius: outerRadius, dark: colorScheme == .dark, pebble: isFrosted
         )
-        let midRad = (shape.startAngle.radians + shape.endAngle.radians) * 0.5
-        let labelR = innerRadius + (outerRadius - innerRadius) * 0.55
+        let midRad = (shape.startAngle.degrees + shape.endAngle.degrees) * 0.5 * Double.pi / 180.0
+        let labelR = isFrosted
+            ? (shape.innerRadius + shape.outerRadius) / 2
+            : innerRadius + (outerRadius - innerRadius) * 0.55
 
         ZStack {
             if isHovered {
@@ -163,30 +260,22 @@ private struct RadialSliceCell: View {
                     )
                     .overlay(shape.stroke(accentBottom.opacity(0.35), lineWidth: 0.5))
                     .shadow(color: accentBottom.opacity(0.32), radius: 6, y: 2)
-            } else if colorScheme == .dark && hasWedgeGlass {
-                // Real glass sits under this wedge, so it only needs a smoke tint and a crisp lip.
-                // No drop shadow: it would show through the tint and darken the glass again.
+            } else if isFrosted && LensOptics.isSupported {
+                Color.clear
+            } else if isFrosted {
                 shape
-                    .fill(Color(white: 0.10).opacity(0.60))
+                    .fill(Color.white.opacity(0.09))
                     .overlay {
                         shape
                             .stroke(
                                 LinearGradient(
-                                    stops: [
-                                        .init(color: .white.opacity(0.28), location: 0.0),
-                                        .init(color: .white.opacity(0.03), location: 0.35),
-                                        .init(color: .white.opacity(0.03), location: 0.65),
-                                        .init(color: .white.opacity(0.28), location: 1.0)
-                                    ],
+                                    colors: [.white.opacity(0.20), .white.opacity(0.02), .white.opacity(0.07)],
                                     startPoint: .top,
                                     endPoint: .bottom
                                 ),
-                                lineWidth: 2.0
+                                lineWidth: 1.6
                             )
                             .clipShape(shape)
-                    }
-                    .overlay {
-                        shape.stroke(Color.black.opacity(0.65), lineWidth: 1.0)
                     }
             } else if colorScheme == .dark {
                 // Pixel-matched Tangerine Dark Mode glass tile: RGB(60-62) over dark neutral tray,
@@ -276,7 +365,7 @@ private struct RadialSliceCell: View {
                 )
                 .position(
                     x: diameter * 0.5 + CGFloat(cos(midRad)) * labelR,
-                    y: diameter * 0.5 + CGFloat(sin(midRad)) * labelR
+                    y: diameter * 0.5 + CGFloat(sin(midRad)) * labelR - (isFrosted ? diameter * 0.004 : 0)
                 )
         }
         .frame(width: diameter, height: diameter)
@@ -285,8 +374,8 @@ private struct RadialSliceCell: View {
 
     @ViewBuilder
     private var labelView: some View {
-        let ink = isHovered ? Color.white : (colorScheme == .dark ? Color.white.opacity(0.96) : Color(white: 0.09))
-        let maxLabelWidth = max(36, diameter * (totalCount >= 8 ? 0.18 : 0.21))
+        let ink = isHovered ? Color.white : (colorScheme == .dark ? Color.white.opacity(isFrosted ? 0.92 : 0.96) : Color(white: 0.09))
+        let maxLabelWidth = max(36, diameter * (totalCount >= 8 && !isFrosted ? 0.18 : 0.21))
         if isConversionWheel {
             Text(item.label)
                 .font(.system(size: max(10, diameter * 0.047), weight: isHovered ? .bold : .semibold, design: .rounded))
@@ -296,13 +385,15 @@ private struct RadialSliceCell: View {
                 .minimumScaleFactor(0.75)
                 .frame(maxWidth: maxLabelWidth)
         } else {
-            VStack(spacing: 3) {
-                Image(systemName: item.iconName)
-                    .font(.system(size: max(12.5, diameter * 0.056), weight: isHovered ? .semibold : .medium))
+            VStack(spacing: isFrosted ? diameter * 0.011 : 3) {
+                Image(systemName: symbolName)
+                    .font(.system(size: max(12.5, diameter * (isFrosted ? 0.051 : 0.056)),
+                                  weight: isHovered ? (isFrosted ? .bold : .semibold) : (isFrosted ? .semibold : .medium)))
                     .foregroundStyle(ink)
                 Text(item.label)
-                    .font(.system(size: max(6.8, diameter * (totalCount >= 8 ? 0.0255 : 0.0275)), weight: .bold, design: .rounded))
-                    .tracking(0.1)
+                    .font(.system(size: max(6.8, diameter * (isFrosted ? 0.029 : (totalCount >= 8 ? 0.0255 : 0.0275))),
+                                  weight: isFrosted ? .semibold : .bold, design: isFrosted ? .default : .rounded))
+                    .tracking(isFrosted ? diameter * 0.0018 : 0.1)
                     .foregroundStyle(ink)
                     .lineLimit(1)
                     .minimumScaleFactor(0.70)
@@ -316,16 +407,21 @@ struct RadialWheelView: View {
     @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var state: RadialWheelState
 
-    /// Dark glass wheel on a system where the glass can take an arbitrary outline.
-    private var hasWedgeGlass: Bool {
+    /// Dark Mode with the Glass style on macOS 26 or later.
+    private var usesLensRing: Bool {
+        guard isFrosted, #available(macOS 26.0, *) else { return false }
+        return LensOptics.isSupported
+    }
+
+    private var isFrosted: Bool {
         guard colorScheme == .dark, state.wheelStyle == .glass, #available(macOS 26.0, *) else { return false }
-        return NativeGlassView.isCustomCrystalSupported
+        return true
     }
 
     var body: some View {
         let d = state.diameter
         let outerR = d * 0.472
-        let innerR = d * 0.172
+        let innerR = d * (isFrosted ? GlassLayout.hole : 0.172)
         let ringDiameter = outerR * 2
         let glassCanvas = d + 36
 
@@ -337,25 +433,16 @@ struct RadialWheelView: View {
                     .fill(Color(nsColor: .windowBackgroundColor).opacity(0.95))
                     .overlay(ringOutline.stroke(Color.primary.opacity(0.12), lineWidth: 0.75))
                     .frame(width: d, height: d)
+            } else if usesLensRing {
+                // Drawn with the wedges below; none of the painted bevels belong on clear glass.
             } else if #available(macOS 26.0, *) {
                 // Zero-permission GPU thick-crystal hollow ring: tuned Loupe NSGlassEffectView
                 // (`scale=1`, `blur=0`, strong meniscus refraction, chromatic aberration, active
                 // SDF specular highlights), safely falling back to public SwiftUI `.glassEffect`.
                 if NativeGlassView.isCustomCrystalSupported {
-                    let wedges = hasWedgeGlass && !state.items.isEmpty
-                        ? RadialWedgeLayout.darkPath(count: state.items.count, diameter: d, innerRadius: innerR, outerRadius: outerR)
-                        : nil
-                    NativeGlassView(innerRadius: innerR, outerRadius: outerR, isDark: colorScheme == .dark, wedgePath: wedges?.cgPath)
+                    NativeGlassView(innerRadius: innerR, outerRadius: outerR, isDark: colorScheme == .dark)
                         .frame(width: glassCanvas, height: glassCanvas)
                         .position(x: d * 0.5, y: d * 0.5)
-
-                    // The gaps no longer have glass, so give them a quiet tray.
-                    if let wedges {
-                        ringOutline.path(in: CGRect(x: 0, y: 0, width: d, height: d))
-                            .subtracting(wedges.offsetBy(dx: d * 0.5, dy: d * 0.5))
-                            .fill(Color.black.opacity(0.22))
-                            .frame(width: d, height: d)
-                    }
                 } else {
                     Color.clear
                         .frame(width: d, height: d)
@@ -422,6 +509,16 @@ struct RadialWheelView: View {
                     .frame(width: d, height: d)
             }
 
+            if isFrosted, #available(macOS 26.0, *) {
+                if LensOptics.isSupported {
+                    FrostedRing(diameter: d, innerRadius: innerR)
+                }
+                FrostedWedges(count: state.items.count, diameter: d, innerRadius: innerR, outerRadius: outerR)
+                if !state.centerTitle.isEmpty {
+                    CenterPill(title: state.centerTitle, diameter: d)
+                }
+            }
+
             ForEach(Array(state.items.enumerated()), id: \.element.id) { index, item in
                 RadialSliceCell(
                     item: item,
@@ -433,7 +530,7 @@ struct RadialWheelView: View {
                     isHovered: state.hoveredIndex == index,
                     wheelStyle: state.wheelStyle,
                     isConversionWheel: state.isConversionWheel,
-                    hasWedgeGlass: hasWedgeGlass
+                    isFrosted: isFrosted
                 )
             }
         }

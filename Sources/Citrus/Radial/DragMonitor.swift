@@ -208,7 +208,7 @@ final class DragMonitor {
             RadialWheelPanel.shared.show(
                 at: mouseLocation,
                 items: items,
-                centerTitle: "",
+                centerTitle: totalSize(of: draggedURLs),
                 centerSubtitle: mode == .conversion ? "" : modeName(mode),
                 isConversionWheel: mode == .conversion
             )
@@ -216,6 +216,17 @@ final class DragMonitor {
         } else {
             RadialWheelPanel.shared.updatePointer(mouseLocation)
         }
+    }
+
+    /// Empty when a folder is involved, since its own size says nothing about its contents.
+    private func totalSize(of urls: [URL]) -> String {
+        var total: Int64 = 0
+        for url in urls {
+            guard let values = try? url.resourceValues(forKeys: [.fileSizeKey, .isDirectoryKey]),
+                  values.isDirectory != true, let size = values.fileSize else { return "" }
+            total += Int64(size)
+        }
+        return ByteCountFormatter.string(fromByteCount: total, countStyle: .file)
     }
 
     private func modeName(_ mode: WheelMode) -> String {
