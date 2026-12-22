@@ -76,6 +76,40 @@ struct AnnularWedgeShape: Shape {
     }
 }
 
+/// Geometry shared by the painted wedges and the Dark Mode glass underneath them.
+enum RadialWedgeLayout {
+    static func shape(index: Int, count: Int, diameter: CGFloat, innerRadius: CGFloat, outerRadius: CGFloat, dark: Bool) -> AnnularWedgeShape {
+        let sliceAngle = 360.0 / Double(max(count, 1))
+        let baseGapDeg: Double = count <= 4 ? 4.8 : (count <= 6 ? 4.0 : 3.2)
+        let darkGapDeg: Double = count <= 4 ? 2.8 : (count <= 6 ? 2.7 : 2.6)
+        let gapDeg = dark ? darkGapDeg : baseGapDeg
+        let startDeg = -90.0 + Double(index) * sliceAngle - sliceAngle * 0.5 + gapDeg * 0.5
+        let endDeg = startDeg + sliceAngle - gapDeg
+        let sliceInset: CGFloat = dark ? max(5.8, diameter * 0.025) : 5.2
+        let sliceInnerR = innerRadius + sliceInset
+        let sliceOuterR = outerRadius - sliceInset
+        let band = max(sliceOuterR - sliceInnerR, 1)
+        return AnnularWedgeShape(
+            startAngle: .degrees(startDeg),
+            endAngle: .degrees(endDeg),
+            innerRadius: sliceInnerR,
+            outerRadius: sliceOuterR,
+            outerCornerRadius: dark ? min(band * 0.21, diameter * 0.043) : band * 0.23,
+            innerCornerRadius: dark ? min(band * 0.10, diameter * 0.020) : band * 0.12
+        )
+    }
+
+    /// Every Dark Mode wedge as one path centred on (0, 0).
+    static func darkPath(count: Int, diameter: CGFloat, innerRadius: CGFloat, outerRadius: CGFloat) -> Path {
+        var path = Path()
+        for index in 0..<count {
+            path.addPath(shape(index: index, count: count, diameter: diameter,
+                               innerRadius: innerRadius, outerRadius: outerRadius, dark: true).path(in: .zero))
+        }
+        return path
+    }
+}
+
 @MainActor
 final class RadialWheelState: ObservableObject {
     @Published var items: [WheelItem] = []
@@ -99,32 +133,18 @@ private struct RadialSliceCell: View {
     let isHovered: Bool
     let wheelStyle: WheelStyle
     let isConversionWheel: Bool
+    let hasWedgeGlass: Bool
 
     private let accentTop = Color(red: 1.0, green: 0.46, blue: 0.16)
     private let accentBottom = Color(red: 0.94, green: 0.28, blue: 0.08)
 
     var body: some View {
-        let count = Double(max(totalCount, 1))
-        let sliceAngle = 360.0 / count
-        let baseGapDeg: Double = totalCount <= 4 ? 4.8 : (totalCount <= 6 ? 4.0 : 3.2)
-        let darkGapDeg: Double = totalCount <= 4 ? 2.8 : (totalCount <= 6 ? 2.7 : 2.6)
-        let gapDeg: Double = colorScheme == .dark ? darkGapDeg : baseGapDeg
-        let startDeg = -90.0 + Double(index) * sliceAngle - sliceAngle * 0.5 + gapDeg * 0.5
-        let endDeg = startDeg + sliceAngle - gapDeg
-        let midRad = (startDeg + endDeg) * 0.5 * Double.pi / 180.0
-        let labelR = innerRadius + (outerRadius - innerRadius) * 0.55
-        let sliceInset: CGFloat = colorScheme == .dark ? max(5.8, diameter * 0.025) : 5.2
-        let sliceInnerR = innerRadius + sliceInset
-        let sliceOuterR = outerRadius - sliceInset
-        let band = max(sliceOuterR - sliceInnerR, 1)
-        let shape = AnnularWedgeShape(
-            startAngle: .degrees(startDeg),
-            endAngle: .degrees(endDeg),
-            innerRadius: sliceInnerR,
-            outerRadius: sliceOuterR,
-            outerCornerRadius: colorScheme == .dark ? min(band * 0.21, diameter * 0.043) : band * 0.23,
-            innerCornerRadius: colorScheme == .dark ? min(band * 0.10, diameter * 0.020) : band * 0.12
+        let shape = RadialWedgeLayout.shape(
+            index: index, count: totalCount, diameter: diameter,
+            innerRadius: innerRadius, outerRadius: outerRadius, dark: colorScheme == .dark
         )
+        let midRad = (shape.startAngle.radians + shape.endAngle.radians) * 0.5
+        let labelR = innerRadius + (outerRadius - innerRadius) * 0.55
 
         ZStack {
             if isHovered {
@@ -143,6 +163,31 @@ private struct RadialSliceCell: View {
                     )
                     .overlay(shape.stroke(accentBottom.opacity(0.35), lineWidth: 0.5))
                     .shadow(color: accentBottom.opacity(0.32), radius: 6, y: 2)
+            } else if colorScheme == .dark && hasWedgeGlass {
+                // Real glass sits under this wedge, so it only needs a smoke tint and a crisp lip.
+                // No drop shadow: it would show through the tint and darken the glass again.
+                shape
+                    .fill(Color(white: 0.10).opacity(0.60))
+                    .overlay {
+                        shape
+                            .stroke(
+                                LinearGradient(
+                                    stops: [
+                                        .init(color: .white.opacity(0.28), location: 0.0),
+                                        .init(color: .white.opacity(0.03), location: 0.35),
+                                        .init(color: .white.opacity(0.03), location: 0.65),
+                                        .init(color: .white.opacity(0.28), location: 1.0)
+                                    ],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                ),
+                                lineWidth: 2.0
+                            )
+                            .clipShape(shape)
+                    }
+                    .overlay {
+                        shape.stroke(Color.black.opacity(0.65), lineWidth: 1.0)
+                    }
             } else if colorScheme == .dark {
                 // Pixel-matched Tangerine Dark Mode glass tile: RGB(60-62) over dark neutral tray,
                 // symmetric Y-axis (top & bottom) specular bevel lip, quiet vertical flanks, and
@@ -271,6 +316,12 @@ struct RadialWheelView: View {
     @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var state: RadialWheelState
 
+    /// Dark glass wheel on a system where the glass can take an arbitrary outline.
+    private var hasWedgeGlass: Bool {
+        guard colorScheme == .dark, state.wheelStyle == .glass, #available(macOS 26.0, *) else { return false }
+        return NativeGlassView.isCustomCrystalSupported
+    }
+
     var body: some View {
         let d = state.diameter
         let outerR = d * 0.472
@@ -291,9 +342,20 @@ struct RadialWheelView: View {
                 // (`scale=1`, `blur=0`, strong meniscus refraction, chromatic aberration, active
                 // SDF specular highlights), safely falling back to public SwiftUI `.glassEffect`.
                 if NativeGlassView.isCustomCrystalSupported {
-                    NativeGlassView(innerRadius: innerR, outerRadius: outerR, isDark: colorScheme == .dark)
+                    let wedges = hasWedgeGlass && !state.items.isEmpty
+                        ? RadialWedgeLayout.darkPath(count: state.items.count, diameter: d, innerRadius: innerR, outerRadius: outerR)
+                        : nil
+                    NativeGlassView(innerRadius: innerR, outerRadius: outerR, isDark: colorScheme == .dark, wedgePath: wedges?.cgPath)
                         .frame(width: glassCanvas, height: glassCanvas)
                         .position(x: d * 0.5, y: d * 0.5)
+
+                    // The gaps no longer have glass, so give them a quiet tray.
+                    if let wedges {
+                        ringOutline.path(in: CGRect(x: 0, y: 0, width: d, height: d))
+                            .subtracting(wedges.offsetBy(dx: d * 0.5, dy: d * 0.5))
+                            .fill(Color.black.opacity(0.22))
+                            .frame(width: d, height: d)
+                    }
                 } else {
                     Color.clear
                         .frame(width: d, height: d)
@@ -370,7 +432,8 @@ struct RadialWheelView: View {
                     outerRadius: outerR,
                     isHovered: state.hoveredIndex == index,
                     wheelStyle: state.wheelStyle,
-                    isConversionWheel: state.isConversionWheel
+                    isConversionWheel: state.isConversionWheel,
+                    hasWedgeGlass: hasWedgeGlass
                 )
             }
         }

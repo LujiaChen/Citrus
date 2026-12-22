@@ -14,6 +14,9 @@ struct NativeGlassView: NSViewRepresentable {
     var innerRadius: CGFloat
     var outerRadius: CGFloat
     var isDark: Bool = false
+    /// Dark Mode only: per-wedge outlines, centred on (0, 0) with y pointing down.
+    /// When set, the glass takes the shape of the wedges instead of one ring.
+    var wedgePath: CGPath? = nil
 
     static let isCustomCrystalSupported: Bool = {
         let probe = NSGlassEffectView(frame: .zero)
@@ -26,6 +29,7 @@ struct NativeGlassView: NSViewRepresentable {
         view.innerRadius = innerRadius
         view.outerRadius = outerRadius
         view.isDark = isDark
+        view.wedgePath = wedgePath
         return view
     }
 
@@ -36,6 +40,9 @@ struct NativeGlassView: NSViewRepresentable {
             nsView.innerRadius = innerRadius
             nsView.outerRadius = outerRadius
             nsView.isDark = isDark
+        }
+        if nsView.wedgePath != wedgePath {
+            nsView.wedgePath = wedgePath
         }
         nsView.scheduleCrystalTune()
     }
@@ -57,6 +64,12 @@ final class CrystalRingGlassView: NSGlassEffectView {
         didSet { updateRingPath() }
     }
     var isDark: Bool = false
+    var wedgePath: CGPath? {
+        didSet {
+            lastTunedBackdropID = nil
+            updateRingPath(force: true)
+        }
+    }
 
     private var lastPathBounds: CGRect = .zero
     private var lastInnerR: CGFloat = -1
@@ -123,6 +136,17 @@ final class CrystalRingGlassView: NSGlassEffectView {
         lastOuterR = outerRadius
 
         guard responds(to: Self.setPathSelector) else { return }
+        let fn = unsafeBitCast(method(for: Self.setPathSelector), to: SetPathFn.self)
+        if let wedgePath {
+            // SwiftUI paths are y-down; an unflipped view is y-up.
+            var transform = isFlipped
+                ? CGAffineTransform(translationX: bounds.midX, y: bounds.midY)
+                : CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: bounds.midX, ty: bounds.midY)
+            if let placed = wedgePath.copy(using: &transform) {
+                fn(self, Self.setPathSelector, placed)
+                return
+            }
+        }
         let center = CGPoint(x: bounds.midX, y: bounds.midY)
         let path = CGMutablePath()
         // Two independent closed subpaths with opposite winding carve a true hollow torus
@@ -134,7 +158,6 @@ final class CrystalRingGlassView: NSGlassEffectView {
         path.addArc(center: center, radius: innerRadius, startAngle: .pi * 2, endAngle: 0, clockwise: true)
         path.closeSubpath()
 
-        let fn = unsafeBitCast(method(for: Self.setPathSelector), to: SetPathFn.self)
         fn(self, Self.setPathSelector, path)
     }
 
@@ -268,7 +291,7 @@ final class CrystalRingGlassView: NSGlassEffectView {
 
                     // Pronounced thick-crystal inner + outer meniscus refraction (no Loupe ghosting).
                     setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputInnerRefractionAmount", value: -64.0)
-                    setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputInnerRefractionHeight", value: min(20.0, halfWidth * 0.58))
+                    setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputInnerRefractionHeight", value: min(isDark ? 12.0 : 20.0, halfWidth * 0.58))
                     setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputOuterRefractionAmount", value: 14.0)
                     setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputOuterRefractionHeight", value: 16.0)
                     setFilterKeyPath(layer: layer, filterName: name, inputKeys: keys, key: "inputRefractionOpacity", value: 0.0)
@@ -318,7 +341,7 @@ final class CrystalRingGlassView: NSGlassEffectView {
                 setIfSupported(effectObj, key: "fillColor", value: CGColor(red: 1, green: 1, blue: 1, alpha: isDark ? 0.10 : 0.80))
                 setIfSupported(effectObj, key: "keyHeight", value: isDark ? 2.0 : 3.6)
                 setIfSupported(effectObj, key: "fillHeight", value: isDark ? 2.0 : 3.6)
-                setIfSupported(effectObj, key: "keyAmount", value: isDark ? 0.36 : 0.72)
+                setIfSupported(effectObj, key: "keyAmount", value: isDark ? 0.60 : 0.72)
                 setIfSupported(effectObj, key: "fillAmount", value: isDark ? 0.18 : 0.62)
                 setIfSupported(effectObj, key: "keyAngle", value: -0.9)
                 setIfSupported(effectObj, key: "fillAngle", value: 2.24)
