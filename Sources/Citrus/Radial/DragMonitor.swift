@@ -131,6 +131,16 @@ final class DragMonitor {
         finishDragIfActive(reason: "wheelDrop")
     }
 
+    /// Esc ends the system drag while the button is still held, so forget it entirely.
+    func cancelDrag() {
+        DebugLog.write("drag cancelled")
+        stopTrackingTimer()
+        RadialWheelPanel.shared.hide()
+        isDragging = false
+        draggedURLs = []
+        currentMode = nil
+    }
+
     private func finishDragIfActive(reason: String) {
         stopTrackingTimer()
         if RadialWheelPanel.shared.isVisible {

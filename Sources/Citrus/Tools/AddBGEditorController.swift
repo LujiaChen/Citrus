@@ -212,12 +212,15 @@ final class AddBGEditorController: NSObject, NSWindowDelegate {
 
     private func saveRendered() {
         guard let url = state.sourceURL, let cg = renderComposite() else { return }
-        let dest = ToolsEngine.uniqueOutputURL(for: url, suffix: "_framed", newExtension: "png")
-        guard let destination = CGImageDestinationCreateWithURL(dest as CFURL, UTType.png.identifier as CFString, 1, nil) else {
+        let dest: URL
+        do {
+            dest = try OutputFile.create(for: url, suffix: "_framed", newExtension: "png") {
+                try OutputFile.writeImage(cg, type: .png, to: $0)
+            }
+        } catch {
+            NativeNotifier.notifyError(title: "Save failed", message: error.localizedDescription)
             return
         }
-        CGImageDestinationAddImage(destination, cg, nil)
-        guard CGImageDestinationFinalize(destination) else { return }
         Feedback.success()
         if AppSettings.shared.revealInFinder {
             NSWorkspace.shared.activateFileViewerSelecting([dest])

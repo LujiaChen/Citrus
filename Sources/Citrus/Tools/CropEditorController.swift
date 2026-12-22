@@ -135,9 +135,7 @@ final class CropEditorController: NSObject, NSWindowDelegate {
             default: return .png
             }
         }()
-        let dest = ToolsEngine.uniqueOutputURL(for: url, suffix: "_cropped", newExtension: ext)
-        guard ConversionEngine.supportsImageIODestination(utType.identifier),
-              let destination = CGImageDestinationCreateWithURL(dest as CFURL, utType.identifier as CFString, 1, nil) else {
+        guard ConversionEngine.supportsImageIODestination(utType.identifier) else {
             NativeNotifier.notifyError(title: "Save failed", message: "Unsupported output format: .\(ext)")
             return
         }
@@ -145,10 +143,13 @@ final class CropEditorController: NSObject, NSWindowDelegate {
         if ext == "jpg" || ext == "heic" || ext == "webp" {
             props[kCGImageDestinationLossyCompressionQuality] = AppSettings.shared.jpegQuality
         }
-        CGImageDestinationAddImage(destination, cropped, props as CFDictionary)
-        guard CGImageDestinationFinalize(destination) else {
-            try? FileManager.default.removeItem(at: dest)
-            NativeNotifier.notifyError(title: "Save failed", message: "Could not write cropped image.")
+        let dest: URL
+        do {
+            dest = try OutputFile.create(for: url, suffix: "_cropped", newExtension: ext) {
+                try OutputFile.writeImage(cropped, type: utType, to: $0, properties: props)
+            }
+        } catch {
+            NativeNotifier.notifyError(title: "Save failed", message: error.localizedDescription)
             return
         }
         Feedback.success()

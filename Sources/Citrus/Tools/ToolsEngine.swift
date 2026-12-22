@@ -52,84 +52,85 @@ enum ToolsEngine {
 
     private static func compressImage(source: URL, format: FileFormat) throws -> URL {
         let originalSize = fileSizeBytes(of: source)
-        let targetFormat = format
-        let utType = utType(for: targetFormat) ?? .jpeg
-        let dest = uniqueOutputURL(for: source, suffix: "_compressed", newExtension: targetFormat.fileExtension)
-
-        if !ConversionEngine.supportsImageIODestination(utType.identifier) {
-            guard let ffmpeg = ToolLocator.ffmpeg else {
-                throw ConversionError.missingTool("ffmpeg (required for \(targetFormat.label) compression)")
-            }
-            let args = ["-nostdin", "-loglevel", "error", "-y", "-i", source.path, "-q:v", "62", dest.path]
-            try ConversionEngine.runProcess(executable: ffmpeg, arguments: args)
-            return dest
-        }
-
-        guard let src = CGImageSourceCreateWithURL(source as CFURL, nil) else {
-            throw ConversionError.ioFailed("Could not read image: \(source.lastPathComponent)")
-        }
-
-        let (compressionStrong, configuredMaxDim) = (
-            UserDefaults.standard.bool(forKey: "compressionStrong"),
-            UserDefaults.standard.integer(forKey: "imageSizeMaxDim")
-        )
+        let utType = utType(for: format) ?? .jpeg
+        let compressionStrong = UserDefaults.standard.bool(forKey: "compressionStrong")
+        let configuredMaxDim = UserDefaults.standard.integer(forKey: "imageSizeMaxDim")
         let maxDim: CGFloat = configuredMaxDim > 0 ? CGFloat(configuredMaxDim) : .greatestFiniteMagnitude
-        let propsDict = (CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [String: Any]) ?? [:]
-        let rawW = (propsDict[kCGImagePropertyPixelWidth as String] as? NSNumber)?.doubleValue ?? 0
-        let rawH = (propsDict[kCGImagePropertyPixelHeight as String] as? NSNumber)?.doubleValue ?? 0
+        let imageSource = CGImageSourceCreateWithURL(source as CFURL, nil)
+        let frames = imageSource.map(CGImageSourceGetCount) ?? 0
 
-        let finalImage: CGImage
-        if max(rawW, rawH) > Double(maxDim) {
-            let thumbOpts: [CFString: Any] = [
-                kCGImageSourceCreateThumbnailFromImageAlways: true,
-                kCGImageSourceCreateThumbnailWithTransform: true,
-                kCGImageSourceThumbnailMaxPixelSize: Int(maxDim)
-            ]
-            if let downsampled = CGImageSourceCreateThumbnailAtIndex(src, 0, thumbOpts as CFDictionary) {
-                finalImage = downsampled
-            } else if let full = ConversionEngine.loadOrientedCGImage(from: src) {
-                let w = CGFloat(full.width)
-                let h = CGFloat(full.height)
-                let scale = maxDim / max(w, h)
-                finalImage = scaleCGImage(full, to: CGSize(width: (w * scale).rounded(), height: (h * scale).rounded())) ?? full
-            } else {
-                throw ConversionError.ioFailed("Could not decode image: \(source.lastPathComponent)")
+        return try OutputFile.create(for: source, suffix: "_compressed", newExtension: format.fileExtension) { dest in
+            if frames > 1 {
+                guard let src = imageSource, ImageFrames.canRewrite(format) else {
+                    throw ConversionError.unsupported("compressing a multi-frame \(format.label) would drop frames")
+                }
+                try ImageFrames.rewrite(src, as: utType, to: dest) { frame in
+                    let longest = CGFloat(max(frame.width, frame.height))
+                    guard longest > maxDim else { return frame }
+                    let scale = maxDim / longest
+                    let size = CGSize(width: (CGFloat(frame.width) * scale).rounded(), height: (CGFloat(frame.height) * scale).rounded())
+                    return scaleCGImage(frame, to: size) ?? frame
+                }
+                if fileSizeBytes(of: dest) >= originalSize {
+                    throw ConversionError.ioFailed("\(source.lastPathComponent) is already well compressed")
+                }
+                return
             }
-        } else {
-            guard let decoded = ConversionEngine.loadOrientedCGImage(from: src) else {
+
+            if !ConversionEngine.supportsImageIODestination(utType.identifier) {
+                guard let ffmpeg = ToolLocator.ffmpeg else {
+                    throw ConversionError.missingTool("ffmpeg (required for \(format.label) compression)")
+                }
+                let args = ["-nostdin", "-loglevel", "error", "-y", "-i", source.path, "-q:v", "62", dest.path]
+                try ConversionEngine.runProcess(executable: ffmpeg, arguments: args)
+                return
+            }
+
+            guard let src = imageSource else {
                 throw ConversionError.ioFailed("Could not read image: \(source.lastPathComponent)")
             }
-            finalImage = decoded
-        }
+            let propsDict = (CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [String: Any]) ?? [:]
+            let rawW = (propsDict[kCGImagePropertyPixelWidth as String] as? NSNumber)?.doubleValue ?? 0
+            let rawH = (propsDict[kCGImagePropertyPixelHeight as String] as? NSNumber)?.doubleValue ?? 0
 
-        let props: [CFString: Any]
-        if targetFormat == .jpg || targetFormat == .heic || targetFormat == .avif || targetFormat == .webp {
-            props = [kCGImageDestinationLossyCompressionQuality: compressionStrong ? 0.45 : 0.68]
-        } else {
-            props = [:]
-        }
+            let finalImage: CGImage
+            if max(rawW, rawH) > Double(maxDim) {
+                let thumbOpts: [CFString: Any] = [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceCreateThumbnailWithTransform: true,
+                    kCGImageSourceThumbnailMaxPixelSize: Int(maxDim)
+                ]
+                if let downsampled = CGImageSourceCreateThumbnailAtIndex(src, 0, thumbOpts as CFDictionary) {
+                    finalImage = downsampled
+                } else if let full = ConversionEngine.loadOrientedCGImage(from: src) {
+                    let w = CGFloat(full.width)
+                    let h = CGFloat(full.height)
+                    let scale = maxDim / max(w, h)
+                    finalImage = scaleCGImage(full, to: CGSize(width: (w * scale).rounded(), height: (h * scale).rounded())) ?? full
+                } else {
+                    throw ConversionError.ioFailed("Could not decode image: \(source.lastPathComponent)")
+                }
+            } else {
+                guard let decoded = ConversionEngine.loadOrientedCGImage(from: src) else {
+                    throw ConversionError.ioFailed("Could not read image: \(source.lastPathComponent)")
+                }
+                finalImage = decoded
+            }
 
-        guard let destination = CGImageDestinationCreateWithURL(dest as CFURL, utType.identifier as CFString, 1, nil) else {
-            throw ConversionError.ioFailed("Could not create destination for \(source.lastPathComponent)")
-        }
-        CGImageDestinationAddImage(destination, finalImage, props as CFDictionary)
-        guard CGImageDestinationFinalize(destination) else {
-            throw ConversionError.ioFailed("Failed to write compressed image")
-        }
+            let lossy = format == .jpg || format == .heic || format == .avif || format == .webp
+            let props: [CFString: Any] = lossy ? [kCGImageDestinationLossyCompressionQuality: compressionStrong ? 0.45 : 0.68] : [:]
+            try OutputFile.writeImage(finalImage, type: utType, to: dest, properties: props)
 
-        // If lossless PNG compression didn't reduce size (common for photos), re-encode as smaller resized PNG or keep if smaller.
-        if targetFormat == .png && fileSizeBytes(of: dest) >= originalSize {
-            let w = CGFloat(finalImage.width)
-            let h = CGFloat(finalImage.height)
-            let scale: CGFloat = max(w, h) > 1600 ? (1600 / max(w, h)) : 0.80
-            if let smaller = scaleCGImage(finalImage, to: CGSize(width: max(1, (w * scale).rounded()), height: max(1, (h * scale).rounded()))),
-               let retryDest = CGImageDestinationCreateWithURL(dest as CFURL, UTType.png.identifier as CFString, 1, nil) {
-                CGImageDestinationAddImage(retryDest, smaller, nil)
-                CGImageDestinationFinalize(retryDest)
+            // If lossless PNG compression didn't reduce size (common for photos), re-encode smaller.
+            if format == .png && fileSizeBytes(of: dest) >= originalSize {
+                let w = CGFloat(finalImage.width)
+                let h = CGFloat(finalImage.height)
+                let scale: CGFloat = max(w, h) > 1600 ? (1600 / max(w, h)) : 0.80
+                if let smaller = scaleCGImage(finalImage, to: CGSize(width: max(1, (w * scale).rounded()), height: max(1, (h * scale).rounded()))) {
+                    try OutputFile.writeImage(smaller, type: .png, to: dest)
+                }
             }
         }
-
-        return dest
     }
 
     private static func compressPDF(source: URL) throws -> URL {
@@ -140,7 +141,7 @@ enum ToolsEngine {
             throw ConversionError.ioFailed("PDF is password-protected: \(source.lastPathComponent)")
         }
         let origBytes = fileSizeBytes(of: source)
-        let dest = uniqueOutputURL(for: source, suffix: "_compressed", newExtension: "pdf")
+        return try OutputFile.create(for: source, suffix: "_compressed", newExtension: "pdf") { dest in
         var mediaBox = doc.page(at: 0).map { CGRect(origin: .zero, size: ConversionEngine.orientedPDFPageSize($0)) }
             ?? CGRect(x: 0, y: 0, width: 612, height: 792)
 
@@ -175,7 +176,7 @@ enum ToolsEngine {
                     pageCtx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
                     pageCtx.fill(CGRect(x: 0, y: 0, width: pixelW, height: pixelH))
                     pageCtx.scaleBy(x: renderScale, y: renderScale)
-                    page.draw(with: .mediaBox, to: pageCtx)
+                    page.draw(with: .cropBox, to: pageCtx)
 
                     if let rendered = pageCtx.makeImage(),
                        let jpegData = CFDataCreateMutable(nil, 0),
@@ -191,13 +192,13 @@ enum ToolsEngine {
                            ) {
                             pdfCtx.draw(cgJpeg, in: pageBox)
                         } else {
-                            page.draw(with: .mediaBox, to: pdfCtx)
+                            page.draw(with: .cropBox, to: pdfCtx)
                         }
                     } else {
-                        page.draw(with: .mediaBox, to: pdfCtx)
+                        page.draw(with: .cropBox, to: pdfCtx)
                     }
                 } else {
-                    page.draw(with: .mediaBox, to: pdfCtx)
+                    page.draw(with: .cropBox, to: pdfCtx)
                 }
                 pdfCtx.endPDFPage()
                 mediaBox = pageBox
@@ -206,122 +207,112 @@ enum ToolsEngine {
         pdfCtx.closePDF()
         let outBytes = fileSizeBytes(of: dest)
         if origBytes > 0 && outBytes >= origBytes {
-            try? FileManager.default.removeItem(at: dest)
             throw ConversionError.ioFailed("PDF is already well compressed (output \(ByteCountFormatter.string(fromByteCount: outBytes, countStyle: .file)) ≥ original \(ByteCountFormatter.string(fromByteCount: origBytes, countStyle: .file)))")
         }
-        return dest
+        }
     }
+
+    private struct NotSmaller: Error {}
 
     private static func compressVideo(source: URL) throws -> URL {
         guard let ffmpeg = ToolLocator.ffmpeg else {
             throw ConversionError.missingTool("ffmpeg (brew install ffmpeg)")
         }
-        let dest = uniqueOutputURL(for: source, suffix: "_compressed", newExtension: "mp4")
         let caps = ConversionEngine.currentFFmpegCapabilities()
         let aacCodec = caps.hasAACAT ? "aac_at" : "aac"
-
+        let info = MediaProbe.probe(source)
         let duration = probeDurationSeconds(source: source)
-        let fileProgress = FinderFileProgress(fileURL: dest)
-        fileProgress.publish()
-        defer { fileProgress.finish() }
+        let tracks = ConversionEngine.trackArguments(info, subtitleCodec: "mov_text")
 
-        let swArgs = [
-            "-nostdin", "-loglevel", "error", "-y", "-i", source.path,
-            "-c:v", "libx264", "-crf", "28", "-preset", "medium", "-pix_fmt", "yuv420p",
-            "-c:a", aacCodec, "-b:a", "128k",
-            "-movflags", "+faststart",
-            dest.path
-        ]
+        let base = ["-nostdin", "-loglevel", "error", "-y"]
+        let input = base + ["-i", source.path]
+        let hardware = base + ["-hwaccel", "videotoolbox", "-i", source.path]
+        let audio = ["-c:a", aacCodec, "-b:a", "128k", "-movflags", "+faststart"]
 
-        if caps.hasHEVCVT {
-            let hwArgs = [
-                "-nostdin", "-loglevel", "error", "-y", "-hwaccel", "videotoolbox", "-i", source.path,
-                "-c:v", "hevc_videotoolbox", "-q:v", "52", "-tag:v", "hvc1", "-allow_sw", "1",
-                "-c:a", aacCodec, "-b:a", "128k",
-                "-movflags", "+faststart",
-                dest.path
-            ]
-            do {
-                try ConversionEngine.runFFmpegWithProgress(
-                    executable: ffmpeg,
-                    arguments: hwArgs,
-                    durationSeconds: duration,
-                    onProgress: { fileProgress.update(fraction: $0) }
-                )
-                let origBytes = fileSizeBytes(of: source)
-                let outBytes = fileSizeBytes(of: dest)
-                if origBytes > 0 && outBytes >= origBytes {
-                    DebugLog.write("compressVideo output (\(outBytes)B) >= input (\(origBytes)B); keeping original copy")
-                    let fm = FileManager.default
-                    let copyDest = uniqueOutputURL(for: source, suffix: "_compressed", newExtension: source.pathExtension.isEmpty ? "mp4" : source.pathExtension)
-                    try? fm.removeItem(at: dest)
-                    try fm.copyItem(at: source, to: copyDest)
-                    return copyDest
-                }
-                return dest
-            } catch {
-                DebugLog.write("hevc_videotoolbox compress failed, falling back to libx264: \(error.localizedDescription)")
-                try? FileManager.default.removeItem(at: dest)
+        var attempts: [[String]]
+        if let info, info.isHDR {
+            attempts = try ConversionEngine.hdrVideoArguments(info, caps: caps, quality: (vt: 52, crf: 26))
+                .map { input + tracks + $0 + audio }
+        } else {
+            attempts = [input + tracks + ["-c:v", "libx264", "-crf", "28", "-preset", "medium", "-pix_fmt", "yuv420p"] + audio]
+            if caps.hasHEVCVT {
+                attempts.insert(hardware + tracks + ["-c:v", "hevc_videotoolbox", "-q:v", "52", "-tag:v", "hvc1", "-allow_sw", "1"] + audio, at: 0)
             }
         }
 
-        try ConversionEngine.runFFmpegWithProgress(
-            executable: ffmpeg,
-            arguments: swArgs,
-            durationSeconds: duration,
-            onProgress: { fileProgress.update(fraction: $0) }
-        )
-        let origBytes = fileSizeBytes(of: source)
-        let outBytes = fileSizeBytes(of: dest)
-        if origBytes > 0 && outBytes >= origBytes {
-            DebugLog.write("compressVideo SW output (\(outBytes)B) >= input (\(origBytes)B); keeping original copy")
-            let fm = FileManager.default
-            let copyDest = uniqueOutputURL(for: source, suffix: "_compressed", newExtension: source.pathExtension.isEmpty ? "mp4" : source.pathExtension)
-            try? fm.removeItem(at: dest)
-            try fm.copyItem(at: source, to: copyDest)
-            return copyDest
+        do {
+            return try OutputFile.create(for: source, suffix: "_compressed", newExtension: "mp4") { dest in
+                let fileProgress = FinderFileProgress(fileURL: dest)
+                fileProgress.publish()
+                defer { fileProgress.finish() }
+
+                for (index, arguments) in attempts.enumerated() {
+                    do {
+                        try ConversionEngine.runFFmpegWithProgress(
+                            executable: ffmpeg,
+                            arguments: arguments + [dest.path],
+                            durationSeconds: duration,
+                            onProgress: { fileProgress.update(fraction: $0) }
+                        )
+                        break
+                    } catch {
+                        guard index < attempts.count - 1 else { throw error }
+                        DebugLog.write("Compress encoder failed, trying the next one: \(error.localizedDescription)")
+                        try? FileManager.default.removeItem(at: dest)
+                    }
+                }
+                let origBytes = fileSizeBytes(of: source)
+                if origBytes > 0 && fileSizeBytes(of: dest) >= origBytes { throw NotSmaller() }
+            }
+        } catch is NotSmaller {
+            DebugLog.write("compressVideo output was not smaller; keeping a copy of \(source.lastPathComponent)")
+            let ext = source.pathExtension.isEmpty ? "mp4" : source.pathExtension
+            return try OutputFile.create(for: source, suffix: "_compressed", newExtension: ext) { dest in
+                try FileManager.default.copyItem(at: source, to: dest)
+            }
         }
-        return dest
     }
 
     private static func compressAudio(source: URL) throws -> URL {
         guard let ffmpeg = ToolLocator.ffmpeg else {
             throw ConversionError.missingTool("ffmpeg (brew install ffmpeg)")
         }
-        let dest = uniqueOutputURL(for: source, suffix: "_compressed", newExtension: "m4a")
         let aacCodec = ConversionEngine.currentFFmpegCapabilities().hasAACAT ? "aac_at" : "aac"
-        let args = [
-            "-nostdin", "-loglevel", "error", "-y", "-i", source.path,
-            "-vn", "-c:a", aacCodec, "-b:a", "96k",
-            dest.path
-        ]
         let duration = probeDurationSeconds(source: source)
-        let fileProgress = FinderFileProgress(fileURL: dest)
-        fileProgress.publish()
-        defer { fileProgress.finish() }
 
-        try ConversionEngine.runFFmpegWithProgress(
-            executable: ffmpeg,
-            arguments: args,
-            durationSeconds: duration,
-            onProgress: { fileProgress.update(fraction: $0) }
-        )
-        return dest
+        return try OutputFile.create(for: source, suffix: "_compressed", newExtension: "m4a") { dest in
+            let fileProgress = FinderFileProgress(fileURL: dest)
+            fileProgress.publish()
+            defer { fileProgress.finish() }
+            try ConversionEngine.runFFmpegWithProgress(
+                executable: ffmpeg,
+                arguments: ["-nostdin", "-loglevel", "error", "-y", "-i", source.path, "-vn", "-c:a", aacCodec, "-b:a", "96k", dest.path],
+                durationSeconds: duration,
+                onProgress: { fileProgress.update(fraction: $0) }
+            )
+        }
     }
 
     // MARK: - Video -> High-Quality GIF & Snapshot
 
-    static func videoToGIF(source: URL, destination: URL? = nil) throws -> URL {
+    /// With no `destination`, reserves a name atomically so same-named clips cannot overwrite each other.
+    static func videoToGIF(source: URL, destination: URL? = nil, progressURL: URL? = nil) throws -> URL {
+        if let destination {
+            try renderGIF(source: source, to: destination, progressURL: progressURL ?? destination)
+            return destination
+        }
+        return try OutputFile.create(for: source, suffix: "", newExtension: "gif") { dest in
+            try renderGIF(source: source, to: dest, progressURL: dest)
+        }
+    }
+
+    private static func renderGIF(source: URL, to dest: URL, progressURL: URL) throws {
         guard let ffmpeg = ToolLocator.ffmpeg else {
             throw ConversionError.missingTool("ffmpeg (brew install ffmpeg)")
         }
-        // Reserved atomically so same-named clips in one batch cannot overwrite each other.
-        let dest = try destination ?? ConversionEngine.reserveUniqueOutputURL(for: source, newExtension: "gif")
-        var succeeded = false
-        defer { if !succeeded { try? FileManager.default.removeItem(at: dest) } }
         let duration = probeDurationSeconds(source: source)
 
-        let fileProgress = FinderFileProgress(fileURL: dest)
+        let fileProgress = FinderFileProgress(fileURL: progressURL)
         fileProgress.publish()
         defer { fileProgress.finish() }
 
@@ -334,8 +325,7 @@ enum ToolsEngine {
                 durationSeconds: duration,
                 onProgress: { fileProgress.update(fraction: $0) }
             )
-            succeeded = true
-            return dest
+            return
         }
 
         // Long or unknown-duration clips: two-pass with hardware decode to cap memory usage.
@@ -354,14 +344,17 @@ enum ToolsEngine {
             durationSeconds: duration,
             onProgress: { fileProgress.update(fraction: $0) }
         )
-        succeeded = true
-        return dest
     }
 
     static func videoSnapshot(source: URL) async throws -> URL {
-        let dest = uniqueOutputURL(for: source, suffix: "_snapshot", newExtension: "png")
         let ext = source.pathExtension.lowercased()
         let isAppleNative = (ext == "mp4" || ext == "mov" || ext == "m4v")
+
+        func save(_ image: CGImage) throws -> URL {
+            try OutputFile.create(for: source, suffix: "_snapshot", newExtension: "png") { dest in
+                try OutputFile.writeImage(image, type: .png, to: dest)
+            }
+        }
 
         // Prefer zero-subprocess AVAssetImageGenerator for native Apple containers.
         if isAppleNative {
@@ -376,12 +369,8 @@ enum ToolsEngine {
             }
             let generator = AVAssetImageGenerator(asset: asset)
             generator.appliesPreferredTrackTransform = true
-            if let cgImage = try? await generator.image(at: time).image,
-               let destination = CGImageDestinationCreateWithURL(dest as CFURL, UTType.png.identifier as CFString, 1, nil) {
-                CGImageDestinationAddImage(destination, cgImage, nil)
-                if CGImageDestinationFinalize(destination) {
-                    return dest
-                }
+            if let cgImage = try? await generator.image(at: time).image {
+                return try save(cgImage)
             }
         }
 
@@ -397,32 +386,21 @@ enum ToolsEngine {
             let effectiveDur = dur ?? 2.0
             let ts = min(max(effectiveDur * 0.25, 0.2), max(effectiveDur - 0.1, 0.2))
             let tsStr = String(format: "%.2f", ts)
-            do {
+            // A failure here falls back to AVAssetImageGenerator below.
+            if let out = try? OutputFile.create(for: source, suffix: "_snapshot", newExtension: "png", { dest in
                 try ConversionEngine.runProcess(
                     executable: ffmpeg,
                     arguments: ["-nostdin", "-loglevel", "error", "-y", "-ss", tsStr, "-i", source.path, "-frames:v", "1", dest.path]
                 )
-                if FileManager.default.fileExists(atPath: dest.path) {
-                    return dest
-                }
-            } catch {
-                // Fall back to AVAssetImageGenerator below.
+            }) {
+                return out
             }
         }
 
-        let asset = AVURLAsset(url: source)
-        let generator = AVAssetImageGenerator(asset: asset)
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: source))
         generator.appliesPreferredTrackTransform = true
         let time = CMTime(seconds: 0.5, preferredTimescale: 600)
-        let cgImage = try await generator.image(at: time).image
-        guard let destination = CGImageDestinationCreateWithURL(dest as CFURL, UTType.png.identifier as CFString, 1, nil) else {
-            throw ConversionError.ioFailed("Could not create snapshot PNG")
-        }
-        CGImageDestinationAddImage(destination, cgImage, nil)
-        guard CGImageDestinationFinalize(destination) else {
-            throw ConversionError.ioFailed("Failed to save snapshot PNG")
-        }
-        return dest
+        return try save(try await generator.image(at: time).image)
     }
 
     // MARK: - PDF Merge & Split
@@ -451,11 +429,11 @@ enum ToolsEngine {
         guard insertIndex > 0 else {
             throw ConversionError.ioFailed("No readable PDF pages found")
         }
-        let dest = uniqueOutputURL(for: first, suffix: "_merged", newExtension: "pdf")
-        guard merged.write(to: dest) else {
-            throw ConversionError.ioFailed("Could not write merged PDF")
+        return try OutputFile.create(for: first, suffix: "_merged", newExtension: "pdf") { dest in
+            guard merged.write(to: dest) else {
+                throw ConversionError.ioFailed("Could not write merged PDF")
+            }
         }
-        return dest
     }
 
     static func splitPDF(source: URL) throws -> [URL] {
@@ -465,29 +443,19 @@ enum ToolsEngine {
         guard !doc.isLocked else {
             throw ConversionError.ioFailed("PDF is password-protected: \(source.lastPathComponent)")
         }
-        let baseName = source.deletingPathExtension().lastPathComponent
-        let parent = source.deletingLastPathComponent()
-        var folder = parent.appendingPathComponent("\(baseName) pages", isDirectory: true)
-        var counter = 2
-        while FileManager.default.fileExists(atPath: folder.path) {
-            folder = parent.appendingPathComponent("\(baseName) pages (\(counter))", isDirectory: true)
-            counter += 1
-        }
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-
-        var outputs: [URL] = []
-        for i in 0..<doc.pageCount {
-            autoreleasepool {
-                guard let page = doc.page(at: i) else { return }
-                let single = PDFDocument()
-                single.insert(page, at: 0)
-                let dest = folder.appendingPathComponent(String(format: "page_%03d.pdf", i + 1))
-                if single.write(to: dest) {
-                    outputs.append(dest)
+        return try OutputFile.createFolder(for: source, suffix: " pages") { folder in
+            try (0..<doc.pageCount).map { i in
+                let name = String(format: "page_%03d.pdf", i + 1)
+                try autoreleasepool {
+                    let single = PDFDocument()
+                    if let page = doc.page(at: i) { single.insert(page, at: 0) }
+                    guard single.pageCount == 1, single.write(to: folder.appendingPathComponent(name)) else {
+                        throw ConversionError.ioFailed("Could not write page \(i + 1) of \(source.lastPathComponent)")
+                    }
                 }
+                return name
             }
         }
-        return outputs
     }
 
     // MARK: - Metadata Inspection & Privacy Strip
@@ -514,46 +482,16 @@ enum ToolsEngine {
             if let profile = props[kCGImagePropertyProfileName as String] as? String {
                 fields.append(MetadataField(label: "Color Profile", value: profile, isSensitive: false))
             }
-            if let tiff = props[kCGImagePropertyTIFFDictionary as String] as? [String: Any] {
-                let make = (tiff[kCGImagePropertyTIFFMake as String] as? String) ?? ""
-                let model = (tiff[kCGImagePropertyTIFFModel as String] as? String) ?? ""
-                let device = [make, model].filter { !$0.isEmpty }.joined(separator: " ")
-                if !device.isEmpty {
-                    hasSensitive = true
-                    fields.append(MetadataField(label: "Camera / Device", value: device, isSensitive: true))
-                }
-                if let software = tiff[kCGImagePropertyTIFFSoftware as String] as? String, !software.isEmpty {
-                    hasSensitive = true
-                    fields.append(MetadataField(label: "Software", value: software, isSensitive: true))
-                }
-            }
+            let sensitive = sensitiveImageFields(source: src, properties: props)
+            if !sensitive.isEmpty { hasSensitive = true }
+            fields += sensitive
             if let exif = props[kCGImagePropertyExifDictionary as String] as? [String: Any] {
-                if let dt = exif[kCGImagePropertyExifDateTimeOriginal as String] as? String {
-                    hasSensitive = true
-                    fields.append(MetadataField(label: "Captured", value: dt, isSensitive: true))
-                }
-                if let lens = exif[kCGImagePropertyExifLensModel as String] as? String {
-                    hasSensitive = true
-                    fields.append(MetadataField(label: "Lens", value: lens, isSensitive: true))
-                }
                 if let fNum = exif[kCGImagePropertyExifFNumber as String] {
                     fields.append(MetadataField(label: "Aperture", value: "ƒ/\(fNum)", isSensitive: false))
                 }
                 if let isoArr = exif[kCGImagePropertyExifISOSpeedRatings as String] as? [Any], let iso = isoArr.first {
                     fields.append(MetadataField(label: "ISO", value: "\(iso)", isSensitive: false))
                 }
-            }
-            if let gps = props[kCGImagePropertyGPSDictionary as String] as? [String: Any],
-               let lat = gps[kCGImagePropertyGPSLatitude as String] as? Double,
-               let lon = gps[kCGImagePropertyGPSLongitude as String] as? Double {
-                let latRef = (gps[kCGImagePropertyGPSLatitudeRef as String] as? String) ?? "N"
-                let lonRef = (gps[kCGImagePropertyGPSLongitudeRef as String] as? String) ?? "E"
-                hasSensitive = true
-                fields.append(MetadataField(
-                    label: "GPS Location",
-                    value: String(format: "%.5f° %@, %.5f° %@", lat, latRef, lon, lonRef),
-                    isSensitive: true
-                ))
             }
         } else if fmt == .pdf, let doc = PDFDocument(url: url) {
             summaryParts.append("\(doc.pageCount) page\(doc.pageCount == 1 ? "" : "s")")
@@ -569,6 +507,13 @@ enum ToolsEngine {
             if let creator = pdfAttrs[PDFDocumentAttribute.creatorAttribute] as? String, !creator.isEmpty {
                 hasSensitive = true
                 fields.append(MetadataField(label: "Creator", value: creator, isSensitive: true))
+            }
+            for (key, label) in [(PDFDocumentAttribute.subjectAttribute, "Subject"), (PDFDocumentAttribute.keywordsAttribute, "Keywords")] {
+                let value = (pdfAttrs[key] as? String) ?? (pdfAttrs[key] as? [String])?.joined(separator: ", ") ?? ""
+                if !value.isEmpty {
+                    hasSensitive = true
+                    fields.append(MetadataField(label: label, value: value, isSensitive: true))
+                }
             }
             if containsPDFXMPMetadata(url: url) {
                 hasSensitive = true
@@ -636,32 +581,130 @@ enum ToolsEngine {
         )
     }
 
+    /// Everything in an image that identifies a person, place, device or moment.
+    private static func sensitiveImageFields(source: CGImageSource, properties: [String: Any]) -> [MetadataField] {
+        var fields: [MetadataField] = []
+        var seen = Set<String>()
+        func add(_ label: String, _ value: Any?) {
+            guard let value else { return }
+            let text = ((value as? [Any])?.map { "\($0)" }.joined(separator: ", ") ?? "\(value)")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty, seen.insert("\(label)=\(text)").inserted else { return }
+            fields.append(MetadataField(label: label, value: text, isSensitive: true))
+        }
+        func dictionary(_ key: CFString) -> [String: Any] {
+            (properties[key as String] as? [String: Any]) ?? [:]
+        }
+
+        let tiff = dictionary(kCGImagePropertyTIFFDictionary)
+        let device = [tiff[kCGImagePropertyTIFFMake as String], tiff[kCGImagePropertyTIFFModel as String]]
+            .compactMap { $0 as? String }.filter { !$0.isEmpty }.joined(separator: " ")
+        add("Camera / Device", device)
+        add("Software", tiff[kCGImagePropertyTIFFSoftware as String])
+        add("Artist", tiff[kCGImagePropertyTIFFArtist as String])
+        add("Copyright", tiff[kCGImagePropertyTIFFCopyright as String])
+        add("Host Computer", tiff[kCGImagePropertyTIFFHostComputer as String])
+
+        let exif = dictionary(kCGImagePropertyExifDictionary)
+        add("Captured", exif[kCGImagePropertyExifDateTimeOriginal as String])
+        add("Lens", exif[kCGImagePropertyExifLensModel as String])
+        add("User Comment", exif[kCGImagePropertyExifUserComment as String])
+        add("Camera Owner", exif[kCGImagePropertyExifCameraOwnerName as String])
+        add("Body Serial", exif[kCGImagePropertyExifBodySerialNumber as String])
+        add("Lens Serial", exif[kCGImagePropertyExifLensSerialNumber as String])
+        add("Maker Note", exif[kCGImagePropertyExifMakerNote as String] == nil ? nil : "Present")
+        let aux = dictionary(kCGImagePropertyExifAuxDictionary)
+        add("Camera Serial", aux[kCGImagePropertyExifAuxSerialNumber as String])
+        add("Camera Owner", aux[kCGImagePropertyExifAuxOwnerName as String])
+        if properties.contains(where: { $0.key.hasPrefix("{Maker") && ($0.value as? [String: Any])?.isEmpty == false }) {
+            add("Maker Note", "Present")
+        }
+
+        let iptc = dictionary(kCGImagePropertyIPTCDictionary)
+        let iptcKeys: [(CFString, String)] = [
+            (kCGImagePropertyIPTCByline, "Byline"), (kCGImagePropertyIPTCBylineTitle, "Byline Title"),
+            (kCGImagePropertyIPTCWriterEditor, "Writer"), (kCGImagePropertyIPTCContact, "Contact"),
+            (kCGImagePropertyIPTCCopyrightNotice, "Copyright"), (kCGImagePropertyIPTCCredit, "Credit"),
+            (kCGImagePropertyIPTCSource, "Source"), (kCGImagePropertyIPTCSubLocation, "Location"),
+            (kCGImagePropertyIPTCCity, "City"), (kCGImagePropertyIPTCProvinceState, "State"),
+            (kCGImagePropertyIPTCCountryPrimaryLocationName, "Country"), (kCGImagePropertyIPTCKeywords, "Keywords"),
+            (kCGImagePropertyIPTCCaptionAbstract, "Caption"), (kCGImagePropertyIPTCHeadline, "Headline"),
+            (kCGImagePropertyIPTCObjectName, "Title")
+        ]
+        for (key, label) in iptcKeys { add(label, iptc[key as String]) }
+
+        let png = dictionary(kCGImagePropertyPNGDictionary)
+        let pngKeys: [(CFString, String)] = [
+            (kCGImagePropertyPNGAuthor, "Artist"), (kCGImagePropertyPNGCopyright, "Copyright"),
+            (kCGImagePropertyPNGComment, "Comment"), (kCGImagePropertyPNGDescription, "Caption"),
+            (kCGImagePropertyPNGSoftware, "Software"), (kCGImagePropertyPNGCreationTime, "Captured"),
+            (kCGImagePropertyPNGTitle, "Title")
+        ]
+        for (key, label) in pngKeys { add(label, png[key as String]) }
+
+        let gps = dictionary(kCGImagePropertyGPSDictionary)
+        if let lat = gps[kCGImagePropertyGPSLatitude as String] as? Double,
+           let lon = gps[kCGImagePropertyGPSLongitude as String] as? Double {
+            let latRef = (gps[kCGImagePropertyGPSLatitudeRef as String] as? String) ?? "N"
+            let lonRef = (gps[kCGImagePropertyGPSLongitudeRef as String] as? String) ?? "E"
+            add("GPS Location", String(format: "%.5f° %@, %.5f° %@", lat, latRef, lon, lonRef))
+        } else if !gps.isEmpty {
+            add("GPS Data", "Present")
+        }
+
+        // XMP can carry the same things with no EXIF or IPTC counterpart.
+        var xmpNames: [String] = []
+        if let metadata = CGImageSourceCopyMetadataAtIndex(source, 0, nil) {
+            CGImageMetadataEnumerateTagsUsingBlock(metadata, nil, nil) { _, tag in
+                let prefix = (CGImageMetadataTagCopyPrefix(tag) as String?) ?? ""
+                let name = (CGImageMetadataTagCopyName(tag) as String?) ?? ""
+                let privateNames: Set<String> = [
+                    "dc:creator", "dc:rights", "dc:description", "dc:subject", "dc:title",
+                    "photoshop:City", "photoshop:State", "photoshop:Country", "photoshop:Credit", "photoshop:AuthorsPosition",
+                    "xmp:CreatorTool", "xmpMM:History", "Iptc4xmpExt:PersonInImage", "mwg-rs:Regions"
+                ]
+                if privateNames.contains("\(prefix):\(name)") || prefix == "Iptc4xmpCore" || (prefix == "exif" && name.hasPrefix("GPS")) {
+                    xmpNames.append("\(prefix):\(name)")
+                }
+                return true
+            }
+        }
+        if !xmpNames.isEmpty { add("XMP Metadata", xmpNames.sorted()) }
+        return fields
+    }
+
     static func stripMetadata(source: URL, jpegQuality: Double = 0.92) throws -> URL {
         let fmt = FileFormat.detect(from: source)
         let ext = source.pathExtension.isEmpty ? "bin" : source.pathExtension
-        let dest = uniqueOutputURL(for: source, suffix: "_clean", newExtension: ext)
+        return try OutputFile.create(for: source, suffix: "_clean", newExtension: ext) { dest in
+            try writeStripped(source: source, format: fmt, to: dest, jpegQuality: jpegQuality)
+        }
+    }
 
-        // Prefer lossless ImageIO strip for images (zero external deps, removes EXIF/GPS/TIFF/IPTC/XMP).
+    private static func writeStripped(source: URL, format fmt: FileFormat?, to dest: URL, jpegQuality: Double) throws {
+        // ImageIO removes EXIF/GPS/TIFF/IPTC/XMP without external tools.
         if let fmt, fmt.category == .image,
            let src = CGImageSourceCreateWithURL(source as CFURL, nil),
-           let cgImage = CGImageSourceCreateImageAtIndex(src, 0, nil),
-           let ut = utType(for: fmt) {
-            let srcProps = (CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [String: Any]) ?? [:]
-            var cleanProps: [CFString: Any] = [:]
-            if let orientation = srcProps[kCGImagePropertyOrientation as String] {
-                cleanProps[kCGImagePropertyOrientation] = orientation
+           let ut = utType(for: fmt),
+           ConversionEngine.supportsImageIODestination(ut.identifier) {
+            if CGImageSourceGetCount(src) > 1 {
+                if ImageFrames.canRewrite(fmt) {
+                    try ImageFrames.rewrite(src, as: ut, to: dest)
+                    return
+                }
+                // Other animated formats fall through to exiftool, which keeps every frame.
+            } else if let cgImage = CGImageSourceCreateImageAtIndex(src, 0, nil) {
+                let srcProps = (CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [String: Any]) ?? [:]
+                var cleanProps: [CFString: Any] = [:]
+                if let orientation = srcProps[kCGImagePropertyOrientation as String] {
+                    cleanProps[kCGImagePropertyOrientation] = orientation
+                }
+                if fmt == .jpg || fmt == .heic || fmt == .avif || fmt == .webp {
+                    cleanProps[kCGImageDestinationLossyCompressionQuality] = jpegQuality
+                }
+                try OutputFile.writeImage(cgImage, type: ut, to: dest, properties: cleanProps)
+                return
             }
-            if fmt == .jpg || fmt == .heic || fmt == .avif || fmt == .webp {
-                cleanProps[kCGImageDestinationLossyCompressionQuality] = jpegQuality
-            }
-            guard let destination = CGImageDestinationCreateWithURL(dest as CFURL, ut.identifier as CFString, 1, nil) else {
-                throw ConversionError.ioFailed("Could not create clean image")
-            }
-            CGImageDestinationAddImage(destination, cgImage, cleanProps as CFDictionary)
-            guard CGImageDestinationFinalize(destination) else {
-                throw ConversionError.ioFailed("Failed to write clean image")
-            }
-            return dest
         }
 
         // PDF metadata strip via PDFKit.
@@ -670,23 +713,27 @@ enum ToolsEngine {
             guard doc.write(to: dest) else {
                 throw ConversionError.ioFailed("Failed to write clean PDF")
             }
-            return dest
+            return
         }
 
-        // Lossless video/audio metadata strip via ffmpeg (-c copy -map_metadata -1).
+        // Lossless video/audio metadata strip via ffmpeg, keeping every track.
         if let fmt, (fmt.category == .video || fmt.category == .audio),
            let ffmpeg = ToolLocator.ffmpeg {
-            try ConversionEngine.runProcess(
-                executable: ffmpeg,
-                arguments: ["-nostdin", "-loglevel", "error", "-y", "-i", source.path, "-map_metadata", "-1", "-c", "copy", dest.path]
-            )
-            return dest
+            var args = ["-nostdin", "-loglevel", "error", "-y", "-i", source.path,
+                        "-map", "0:v?", "-map", "0:a?", "-map", "0:s?", "-map", "0:t?",
+                        "-map_metadata", "-1", "-c", "copy"]
+            // Matroska attachments need their filename and type tags to be written at all.
+            if MediaProbe.probe(source)?.attachments.isEmpty == false {
+                args += ["-map_metadata:s:t", "0:s:t"]
+            }
+            try ConversionEngine.runProcess(executable: ffmpeg, arguments: args + [dest.path])
+            return
         }
 
         // Fallback to exiftool if installed.
         if let exiftool = ToolLocator.exiftool {
-            try ConversionEngine.runProcess(executable: exiftool, arguments: ["-all=", "-o", dest.path, source.path])
-            return dest
+            try ConversionEngine.runProcess(executable: exiftool, arguments: ["-all=", "-o", dest.path, source.path], timeout: 120)
+            return
         }
 
         throw ConversionError.missingTool("exiftool (brew install exiftool)")
@@ -696,20 +743,8 @@ enum ToolsEngine {
 
     private static func probeMediaMetadata(source: URL) -> (duration: Double?, tags: [String: String]) {
         guard let ffprobe = ToolLocator.ffprobe else { return (nil, [:]) }
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: ffprobe)
-        proc.arguments = [
-            "-v", "error", "-show_entries", "format=duration:format_tags",
-            "-of", "json", source.path
-        ]
-        proc.standardInput = FileHandle.nullDevice
-        proc.standardError = FileHandle.nullDevice
-        let out = Pipe()
-        proc.standardOutput = out
-        guard (try? proc.run()) != nil else { return (nil, [:]) }
-        let data = out.fileHandleForReading.readDataToEndOfFile()
-        proc.waitUntilExit()
-        guard proc.terminationStatus == 0,
+        let arguments = ["-v", "error", "-show_entries", "format=duration:format_tags", "-of", "json", source.path]
+        guard let data = ProcessRegistry.shared.capture(executable: ffprobe, arguments: arguments),
               let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let format = root["format"] as? [String: Any] else {
             return (nil, [:])
@@ -728,20 +763,8 @@ enum ToolsEngine {
 
     static func probeDurationSeconds(source: URL) -> Double? {
         guard let ffprobe = ToolLocator.ffprobe else { return nil }
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: ffprobe)
-        proc.arguments = [
-            "-v", "error", "-show_entries", "format=duration",
-            "-of", "default=noprint_wrappers=1:nokey=1", source.path
-        ]
-        proc.standardInput = FileHandle.nullDevice
-        proc.standardError = FileHandle.nullDevice
-        let out = Pipe()
-        proc.standardOutput = out
-        guard (try? proc.run()) != nil else { return nil }
-        let data = out.fileHandleForReading.readDataToEndOfFile()
-        proc.waitUntilExit()
-        guard proc.terminationStatus == 0 else { return nil }
+        let arguments = ["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", source.path]
+        guard let data = ProcessRegistry.shared.capture(executable: ffprobe, arguments: arguments) else { return nil }
         return Double(String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")
     }
 
@@ -807,7 +830,4 @@ enum ToolsEngine {
         return (attrs[.size] as? Int64) ?? 0
     }
 
-    static func uniqueOutputURL(for source: URL, suffix: String, newExtension: String) -> URL {
-        ConversionEngine.uniqueOutputURL(for: source, newExtension: newExtension, suffix: suffix)
-    }
 }

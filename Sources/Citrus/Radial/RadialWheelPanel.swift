@@ -4,6 +4,7 @@ import SwiftUI
 private final class WheelDropInterceptView: NSView {
     var onDragMove: ((NSPoint) -> Void)?
     var onDropComplete: (() -> Void)?
+    var onDragCancelled: (() -> Void)?
     var wheelDiameter: CGFloat = 236
 
     override init(frame frameRect: NSRect) {
@@ -42,12 +43,38 @@ private final class WheelDropInterceptView: NSView {
         return .move
     }
 
+    /// Set once a drag has reached the wheel, so a later release can tell "still over us" from "gone".
+    private(set) var hasSeenDrag = false
+    private(set) var isDragInside = false
+    private var didDrop = false
+
+    func resetDragTracking() {
+        hasSeenDrag = false
+        isDragInside = false
+        didDrop = false
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        isDragInside = false
+    }
+
+    override func draggingEnded(_ sender: NSDraggingInfo) {
+        // A session that ends while the button is still down was cancelled with Esc.
+        guard !didDrop, (NSEvent.pressedMouseButtons & 1) != 0 else { return }
+        isDragInside = false
+        onDragCancelled?()
+    }
+
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        hasSeenDrag = true
+        isDragInside = true
         onDragMove?(NSEvent.mouseLocation)
         return preferredOp(for: sender)
     }
 
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        hasSeenDrag = true
+        isDragInside = true
         onDragMove?(NSEvent.mouseLocation)
         return preferredOp(for: sender)
     }
@@ -57,6 +84,7 @@ private final class WheelDropInterceptView: NSView {
     }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        didDrop = true
         onDropComplete?()
         return true
     }
@@ -75,6 +103,11 @@ final class RadialWheelPanel {
     private var interceptView: WheelDropInterceptView?
     private(set) var isVisible: Bool = false
     private var centerPoint: NSPoint = .zero
+    /// The wheel is clamped on-screen, so the pointer may start on a slice. Nothing is
+    /// selectable until it has moved this far from where the wheel opened.
+    private static let armingDistance: CGFloat = 8
+    private var openPoint: NSPoint = .zero
+    private var isArmed = false
 
     private var diameter: CGFloat {
         CGFloat(236.0 * AppSettings.shared.wheelSize)
@@ -103,6 +136,10 @@ final class RadialWheelPanel {
         }
         let frame = NSRect(x: originX, y: originY, width: canvas, height: canvas)
         self.centerPoint = NSPoint(x: frame.midX, y: frame.midY)
+
+        openPoint = screenPoint
+        isArmed = false
+        interceptView?.resetDragTracking()
 
         state.items = items
         state.hoveredIndex = nil
@@ -139,6 +176,9 @@ final class RadialWheelPanel {
             container.onDropComplete = {
                 DragMonitor.shared.completeDropFromWheel()
             }
+            container.onDragCancelled = {
+                DragMonitor.shared.cancelDrag()
+            }
 
             let hosting = NSHostingView(rootView: RadialWheelView(state: state))
             hosting.frame = container.bounds
@@ -165,6 +205,10 @@ final class RadialWheelPanel {
 
     func updatePointer(_ screenPoint: NSPoint) {
         guard isVisible, !state.items.isEmpty else { return }
+        if !isArmed {
+            guard hypot(screenPoint.x - openPoint.x, screenPoint.y - openPoint.y) >= Self.armingDistance else { return }
+            isArmed = true
+        }
 
         let dx = screenPoint.x - centerPoint.x
         let dy = screenPoint.y - centerPoint.y
@@ -196,7 +240,9 @@ final class RadialWheelPanel {
     }
 
     func selectedItem() -> WheelItem? {
-        guard isVisible, let idx = state.hoveredIndex, idx >= 0, idx < state.items.count else {
+        // If the drag reached the wheel and is no longer there (Esc, or moved away), select nothing.
+        let abandoned = interceptView.map { $0.hasSeenDrag && !$0.isDragInside } ?? false
+        guard isVisible, !abandoned, let idx = state.hoveredIndex, idx >= 0, idx < state.items.count else {
             return nil
         }
         return state.items[idx]

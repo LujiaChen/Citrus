@@ -43,60 +43,21 @@ enum ConversionEngine {
         }
 
         do {
-            // PDF -> Images / TXT
-            if sourceFormat == .pdf {
-                return try convertPDF(source: source, to: target, jpegQuality: jpegQuality, reservedDestination: reservedDestination)
+            // Page images may become a folder, so those routes name their own outputs.
+            let producesPages = (target == .jpg || target == .png) && [.pdf, .docx, .pptx, .pages].contains(sourceFormat)
+            if producesPages {
+                return try route(source: source, sourceFormat: sourceFormat, to: target, jpegQuality: jpegQuality,
+                                 preserveMetadata: preserveMetadata, destination: reservedDestination,
+                                 progressURL: reservedDestination ?? source)
             }
 
-            // Images -> PDF
-            if sourceFormat.category == .image && target == .pdf {
-                let out = try convertImageToPDF(source: source, reservedDestination: reservedDestination)
-                return ConversionResult(sourceURL: source, outputURLs: [out])
+            let final = try reservedDestination ?? reserveUniqueOutputURL(for: source, newExtension: target.fileExtension)
+            let isTextCopy = (sourceFormat == .txt && target == .md) || (sourceFormat == .md && target == .txt)
+            try OutputFile.write(to: final, allowEmpty: isTextCopy) { partial in
+                _ = try route(source: source, sourceFormat: sourceFormat, to: target, jpegQuality: jpegQuality,
+                              preserveMetadata: preserveMetadata, destination: partial, progressURL: final)
             }
-
-            // Images -> Images
-            if sourceFormat.category == .image && target.category == .image {
-                let out = try convertImage(
-                    source: source,
-                    sourceFormat: sourceFormat,
-                    to: target,
-                    jpegQuality: jpegQuality,
-                    preserveMetadata: preserveMetadata,
-                    reservedDestination: reservedDestination
-                )
-                return ConversionResult(sourceURL: source, outputURLs: [out])
-            }
-
-            // Video / Audio -> ffmpeg
-            if sourceFormat.category == .video || sourceFormat.category == .audio {
-                let out = try convertMediaWithFFmpeg(source: source, to: target, reservedDestination: reservedDestination)
-                return ConversionResult(sourceURL: source, outputURLs: [out])
-            }
-
-            // Subtitles SRT <-> VTT <-> TXT
-            if sourceFormat.category == .subtitle {
-                let out = try convertSubtitle(source: source, sourceFormat: sourceFormat, to: target, reservedDestination: reservedDestination)
-                return ConversionResult(sourceURL: source, outputURLs: [out])
-            }
-
-            // Documents & Spreadsheets (Phase 3: LibreOffice / pandoc)
-            if sourceFormat.category == .document || sourceFormat.category == .spreadsheet {
-                return try convertDocumentOrSpreadsheet(
-                    source: source,
-                    sourceFormat: sourceFormat,
-                    to: target,
-                    jpegQuality: jpegQuality,
-                    reservedDestination: reservedDestination
-                )
-            }
-
-            // Archive RAR -> ZIP
-            if sourceFormat == .rar && target == .zip {
-                let out = try convertRARToZIP(source: source, reservedDestination: reservedDestination)
-                return ConversionResult(sourceURL: source, outputURLs: [out])
-            }
-
-            throw ConversionError.unsupported("\(sourceFormat.label) → \(target.label)")
+            return ConversionResult(sourceURL: source, outputURLs: [final])
         } catch {
             if let reservedDestination {
                 try? FileManager.default.removeItem(at: reservedDestination)
@@ -105,20 +66,72 @@ enum ConversionEngine {
         }
     }
 
-    // MARK: - Helpers
-
-    static func uniqueOutputURL(for source: URL, newExtension: String, suffix: String = "") -> URL {
-        let dir = source.deletingLastPathComponent()
-        let base = source.deletingPathExtension().lastPathComponent + suffix
-        let fm = FileManager.default
-        var candidate = dir.appendingPathComponent(base).appendingPathExtension(newExtension)
-        var counter = 2
-        while fm.fileExists(atPath: candidate.path) {
-            candidate = dir.appendingPathComponent("\(base) (\(counter))").appendingPathExtension(newExtension)
-            counter += 1
+    private static func route(
+        source: URL,
+        sourceFormat: FileFormat,
+        to target: FileFormat,
+        jpegQuality: Double,
+        preserveMetadata: Bool,
+        destination reservedDestination: URL?,
+        progressURL: URL
+    ) throws -> ConversionResult {
+        // PDF -> Images / TXT
+        if sourceFormat == .pdf {
+            return try convertPDF(source: source, to: target, jpegQuality: jpegQuality, reservedDestination: reservedDestination)
         }
-        return candidate
+
+        // Images -> PDF
+        if sourceFormat.category == .image && target == .pdf {
+            let out = try convertImageToPDF(source: source, reservedDestination: reservedDestination)
+            return ConversionResult(sourceURL: source, outputURLs: [out])
+        }
+
+        // Images -> Images
+        if sourceFormat.category == .image && target.category == .image {
+            let out = try convertImage(
+                source: source,
+                sourceFormat: sourceFormat,
+                to: target,
+                jpegQuality: jpegQuality,
+                preserveMetadata: preserveMetadata,
+                reservedDestination: reservedDestination
+            )
+            return ConversionResult(sourceURL: source, outputURLs: [out])
+        }
+
+        // Video / Audio -> ffmpeg
+        if sourceFormat.category == .video || sourceFormat.category == .audio {
+            let out = try convertMediaWithFFmpeg(source: source, to: target, reservedDestination: reservedDestination, progressURL: progressURL)
+            return ConversionResult(sourceURL: source, outputURLs: [out])
+        }
+
+        // Subtitles SRT <-> VTT <-> TXT
+        if sourceFormat.category == .subtitle {
+            let out = try convertSubtitle(source: source, sourceFormat: sourceFormat, to: target, reservedDestination: reservedDestination)
+            return ConversionResult(sourceURL: source, outputURLs: [out])
+        }
+
+        // Documents & Spreadsheets (Phase 3: LibreOffice / pandoc)
+        if sourceFormat.category == .document || sourceFormat.category == .spreadsheet {
+            return try convertDocumentOrSpreadsheet(
+                source: source,
+                sourceFormat: sourceFormat,
+                to: target,
+                jpegQuality: jpegQuality,
+                reservedDestination: reservedDestination
+            )
+        }
+
+        // Archive RAR -> ZIP
+        if sourceFormat == .rar && target == .zip {
+            let out = try convertRARToZIP(source: source, reservedDestination: reservedDestination)
+            return ConversionResult(sourceURL: source, outputURLs: [out])
+        }
+
+        throw ConversionError.unsupported("\(sourceFormat.label) → \(target.label)")
     }
+
+    // MARK: - Helpers
 
     static func pdfMediaBoxDictionary(_ rect: CGRect) -> CFDictionary {
         var box = rect
@@ -126,7 +139,7 @@ enum ConversionEngine {
         return [kCGPDFContextMediaBox: data] as CFDictionary
     }
 
-    static func orientedPDFPageSize(_ page: PDFPage, box: PDFDisplayBox = .mediaBox) -> CGSize {
+    static func orientedPDFPageSize(_ page: PDFPage, box: PDFDisplayBox = .cropBox) -> CGSize {
         let b = page.bounds(for: box)
         let rot = ((page.rotation % 360) + 360) % 360
         return (rot == 90 || rot == 270) ? CGSize(width: b.height, height: b.width) : b.size
@@ -169,6 +182,7 @@ enum ConversionEngine {
             let fd = open(candidate.path, O_CREAT | O_EXCL | O_WRONLY, 0o644)
             if fd >= 0 {
                 close(fd)
+                ProcessRegistry.shared.addPlaceholder(candidate)
                 return candidate
             }
             if errno != EEXIST {
@@ -177,24 +191,6 @@ enum ConversionEngine {
             counter += 1
         }
         throw ConversionError.ioFailed("Could not allocate a unique output name for \(source.lastPathComponent)")
-    }
-
-    private static func createUniqueOutputFolder(for source: URL, suffix: String) throws -> URL {
-        let dir = source.deletingLastPathComponent()
-        let base = source.deletingPathExtension().lastPathComponent + suffix
-        let fm = FileManager.default
-        var counter = 1
-        while counter < 10_000 {
-            let name = counter == 1 ? base : "\(base) (\(counter))"
-            let candidate = dir.appendingPathComponent(name, isDirectory: true)
-            do {
-                try fm.createDirectory(at: candidate, withIntermediateDirectories: false)
-                return candidate
-            } catch let error as NSError where error.domain == NSCocoaErrorDomain && error.code == NSFileWriteFileExistsError {
-                counter += 1
-            }
-        }
-        throw ConversionError.ioFailed("Could not allocate a unique output folder for \(source.lastPathComponent)")
     }
 
     static func uniqueDestination(dir: URL, fileName: String) -> URL {
@@ -367,7 +363,8 @@ enum ConversionEngine {
         let profileArg = "-env:UserInstallation=\(profileDir.absoluteString)"
         try runProcess(
             executable: soffice,
-            arguments: [profileArg, "--headless", "--convert-to", ext, "--outdir", outputDir.path, source.path]
+            arguments: [profileArg, "--headless", "--convert-to", ext, "--outdir", outputDir.path, source.path],
+            timeout: 300
         )
 
         let baseName = source.deletingPathExtension().lastPathComponent
@@ -441,7 +438,7 @@ enum ConversionEngine {
         }
         args.append(input.path)
 
-        try runProcess(executable: pandoc, arguments: args)
+        try runProcess(executable: pandoc, arguments: args, timeout: 120)
 
         let attrs = try? FileManager.default.attributesOfItem(atPath: destination.path)
         let size = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
@@ -452,8 +449,7 @@ enum ConversionEngine {
     }
 
     private static func plainTextHTML(from source: URL) throws -> String {
-        let data = try Data(contentsOf: source)
-        let text = (String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) ?? "")
+        let text = TextDecoding.string(from: try Data(contentsOf: source))
             .replacingOccurrences(of: "\r\n", with: "\n")
             .replacingOccurrences(of: "\r", with: "\n")
         let paragraphs = text.components(separatedBy: "\n\n").map { block -> String in
@@ -782,12 +778,19 @@ enum ConversionEngine {
     }
 
     private static func convertImageToPDF(source: URL, reservedDestination: URL? = nil) throws -> URL {
-        guard let image = NSImage(contentsOf: source),
-              let page = PDFPage(image: image) else {
-            throw ConversionError.ioFailed("Cannot build PDF from \(source.lastPathComponent)")
-        }
+        let failure = ConversionError.ioFailed("Cannot build PDF from \(source.lastPathComponent)")
         let doc = PDFDocument()
-        doc.insert(page, at: 0)
+        if FileFormat.detect(from: source) == .tiff,
+           let src = CGImageSourceCreateWithURL(source as CFURL, nil), CGImageSourceGetCount(src) > 1 {
+            for index in 0..<CGImageSourceGetCount(src) {
+                guard let cg = CGImageSourceCreateImageAtIndex(src, index, nil),
+                      let page = PDFPage(image: NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))) else { throw failure }
+                doc.insert(page, at: index)
+            }
+        } else {
+            guard let image = NSImage(contentsOf: source), let page = PDFPage(image: image) else { throw failure }
+            doc.insert(page, at: 0)
+        }
         let dest = try reservedDestination ?? reserveUniqueOutputURL(for: source, newExtension: "pdf")
         guard doc.write(to: dest) else {
             try? FileManager.default.removeItem(at: dest)
@@ -809,6 +812,10 @@ enum ConversionEngine {
         if target == .txt {
             let dest = try reservedDestination ?? reserveUniqueOutputURL(for: source, newExtension: "txt")
             let text = doc.string ?? ""
+            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                try? FileManager.default.removeItem(at: dest)
+                throw ConversionError.ioFailed("\(source.lastPathComponent) has no selectable text (it may be a scan)")
+            }
             try text.write(to: dest, atomically: true, encoding: .utf8)
             return ConversionResult(sourceURL: source, outputURLs: [dest])
         }
@@ -821,95 +828,42 @@ enum ConversionEngine {
         guard pageCount > 0 else {
             throw ConversionError.ioFailed("PDF has no pages: \(source.lastPathComponent)")
         }
-        var outputs: [URL] = []
-        var failedPages: [Int] = []
-
-        let outputDir: URL?
-        if pageCount > 1 {
-            outputDir = try createUniqueOutputFolder(for: source, suffix: " pages")
-        } else {
-            outputDir = nil
-        }
-        let singleDest: URL?
-        if pageCount == 1 {
-            singleDest = try reservedDestination ?? reserveUniqueOutputURL(for: source, newExtension: target.fileExtension)
-        } else {
-            singleDest = nil
-        }
-
         let utType: UTType = target == .jpg ? .jpeg : .png
-        let props: CFDictionary? = target == .jpg
-            ? ([kCGImageDestinationLossyCompressionQuality: jpegQuality] as CFDictionary)
-            : nil
+        let properties: [CFString: Any] = target == .jpg ? [kCGImageDestinationLossyCompressionQuality: jpegQuality] : [:]
         let colorSpace = CGColorSpaceCreateDeviceRGB()
-        let desiredScale: CGFloat = 2.0
-        let maxEdge: CGFloat = 4096.0
 
-        for i in 0..<pageCount {
-            autoreleasepool {
-                guard let page = doc.page(at: i) else {
-                    failedPages.append(i + 1)
-                    return
-                }
-                let displaySize = orientedPDFPageSize(page)
-                let scale = min(desiredScale, maxEdge / max(displaySize.width, displaySize.height, 1))
-                let pixelW = max(1, Int((displaySize.width * scale).rounded()))
-                let pixelH = max(1, Int((displaySize.height * scale).rounded()))
-                guard let ctx = CGContext(
-                    data: nil,
-                    width: pixelW,
-                    height: pixelH,
-                    bitsPerComponent: 8,
-                    bytesPerRow: 0,
-                    space: colorSpace,
-                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-                ) else {
-                    failedPages.append(i + 1)
-                    return
-                }
-
-                ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
-                ctx.fill(CGRect(x: 0, y: 0, width: pixelW, height: pixelH))
-                ctx.scaleBy(x: scale, y: scale)
-                page.draw(with: .mediaBox, to: ctx)
-
-                guard let cgImage = ctx.makeImage() else {
-                    failedPages.append(i + 1)
-                    return
-                }
-
-                let dest: URL
-                if let outputDir {
-                    let name = String(format: "page_%03d.%@", i + 1, target.fileExtension)
-                    dest = outputDir.appendingPathComponent(name)
-                } else {
-                    dest = singleDest!
-                }
-
-                guard let destination = CGImageDestinationCreateWithURL(dest as CFURL, utType.identifier as CFString, 1, nil) else {
-                    failedPages.append(i + 1)
-                    return
-                }
-                CGImageDestinationAddImage(destination, cgImage, props)
-                if CGImageDestinationFinalize(destination) {
-                    outputs.append(dest)
-                } else {
-                    try? FileManager.default.removeItem(at: dest)
-                    failedPages.append(i + 1)
-                }
-            }
+        /// Renders the visible (crop box) area of one page.
+        func render(_ index: Int, to url: URL) throws {
+            let failure = ConversionError.ioFailed("Failed to render page \(index + 1) of \(source.lastPathComponent)")
+            guard let page = doc.page(at: index) else { throw failure }
+            let displaySize = orientedPDFPageSize(page)
+            let scale = min(2.0, 4096.0 / max(displaySize.width, displaySize.height, 1))
+            let pixelW = max(1, Int((displaySize.width * scale).rounded()))
+            let pixelH = max(1, Int((displaySize.height * scale).rounded()))
+            guard let ctx = CGContext(data: nil, width: pixelW, height: pixelH, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { throw failure }
+            ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+            ctx.fill(CGRect(x: 0, y: 0, width: pixelW, height: pixelH))
+            ctx.scaleBy(x: scale, y: scale)
+            page.draw(with: .cropBox, to: ctx)
+            guard let image = ctx.makeImage() else { throw failure }
+            try OutputFile.writeImage(image, type: utType, to: url, properties: properties)
         }
 
-        if outputs.count != pageCount {
-            if let outputDir {
-                try? FileManager.default.removeItem(at: outputDir)
-            } else if let singleDest {
-                try? FileManager.default.removeItem(at: singleDest)
-            }
-            let pagesList = failedPages.map(String.init).joined(separator: ", ")
-            throw ConversionError.ioFailed("Failed to render page(s) \(pagesList) of \(source.lastPathComponent)")
+        if pageCount == 1 {
+            let dest = try reservedDestination ?? reserveUniqueOutputURL(for: source, newExtension: target.fileExtension)
+            try OutputFile.write(to: dest) { try render(0, to: $0) }
+            return ConversionResult(sourceURL: source, outputURLs: [dest])
         }
 
+        if let reservedDestination { try? FileManager.default.removeItem(at: reservedDestination) }
+        let outputs = try OutputFile.createFolder(for: source, suffix: " pages") { folder in
+            try (0..<pageCount).map { index in
+                let name = String(format: "page_%03d.%@", index + 1, target.fileExtension)
+                try autoreleasepool { try render(index, to: folder.appendingPathComponent(name)) }
+                return name
+            }
+        }
         return ConversionResult(sourceURL: source, outputURLs: outputs)
     }
 
@@ -963,18 +917,9 @@ enum ConversionEngine {
         }
         ffmpegCapsLock.unlock()
 
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: ffmpeg)
-        proc.arguments = ["-hide_banner", "-encoders"]
-        proc.standardInput = FileHandle.nullDevice
-        proc.standardError = FileHandle.nullDevice
-        let out = Pipe()
-        proc.standardOutput = out
-        guard (try? proc.run()) != nil else {
+        guard let data = ProcessRegistry.shared.capture(executable: ffmpeg, arguments: ["-hide_banner", "-encoders"]) else {
             return FFmpegCapabilities()
         }
-        let data = out.fileHandleForReading.readDataToEndOfFile()
-        proc.waitUntilExit()
         let text = String(data: data, encoding: .utf8) ?? ""
         let caps = FFmpegCapabilities(
             hasH264VT: text.contains("h264_videotoolbox"),
@@ -1001,20 +946,11 @@ enum ConversionEngine {
               let ffprobe = ToolLocator.ffprobe else {
             return (false, false)
         }
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: ffprobe)
-        proc.arguments = [
-            "-v", "error", "-show_entries", "stream=codec_type,codec_name,codec_tag_string",
+        let arguments = [
+            "-v", "error", "-show_entries", "stream=codec_type,codec_name,codec_tag_string:stream_disposition=attached_pic",
             "-of", "json", source.path
         ]
-        proc.standardInput = FileHandle.nullDevice
-        proc.standardError = FileHandle.nullDevice
-        let out = Pipe()
-        proc.standardOutput = out
-        guard (try? proc.run()) != nil else { return (false, false) }
-        let data = out.fileHandleForReading.readDataToEndOfFile()
-        proc.waitUntilExit()
-        guard proc.terminationStatus == 0,
+        guard let data = ProcessRegistry.shared.capture(executable: ffprobe, arguments: arguments),
               let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let streams = root["streams"] as? [[String: Any]], !streams.isEmpty else {
             return (false, false)
@@ -1022,6 +958,7 @@ enum ConversionEngine {
 
         var needsHVC1 = false
         for s in streams {
+            if (s["disposition"] as? [String: Any])?["attached_pic"] as? Int == 1 { continue }
             let type = (s["codec_type"] as? String) ?? ""
             let name = ((s["codec_name"] as? String) ?? "").lowercased()
             let tag = ((s["codec_tag_string"] as? String) ?? "").lowercased()
@@ -1042,10 +979,44 @@ enum ConversionEngine {
         return (true, needsHVC1)
     }
 
-    private static func convertMediaWithFFmpeg(source: URL, to target: FileFormat, reservedDestination: URL? = nil) throws -> URL {
+    /// Keeps every video, audio and text subtitle track instead of ffmpeg's one-of-each default.
+    static func trackArguments(_ info: MediaInfo?, subtitleCodec: String) -> [String] {
+        guard let info else { return [] }
+        var args = ["-map", "0:V?", "-map", "0:a?"]
+        let subtitles = info.textSubtitles
+        for stream in subtitles { args += ["-map", "0:\(stream.index)"] }
+        if !subtitles.isEmpty { args += ["-c:s", subtitleCodec] }
+        return args
+    }
+
+    /// HEVC Main10 encoder arguments that keep HDR transfer and primaries, best first.
+    static func hdrVideoArguments(_ info: MediaInfo, caps: FFmpegCapabilities, quality: (vt: Int, crf: Int)) throws -> [[String]] {
+        var color: [String] = []
+        if let video = info.videos.first {
+            for (flag, value) in [("-color_primaries", video.colorPrimaries), ("-color_trc", video.colorTransfer), ("-colorspace", video.colorSpace)]
+            where !value.isEmpty && value != "unknown" {
+                color += [flag, value]
+            }
+        }
+        var options: [[String]] = []
+        if caps.hasHEVCVT {
+            options.append(["-c:v", "hevc_videotoolbox", "-profile:v", "main10", "-pix_fmt", "p010le",
+                            "-q:v", "\(quality.vt)", "-allow_sw", "1", "-tag:v", "hvc1"] + color)
+        }
+        if caps.hasX265 {
+            options.append(["-c:v", "libx265", "-crf", "\(quality.crf)", "-preset", "medium",
+                            "-pix_fmt", "yuv420p10le", "-tag:v", "hvc1"] + color)
+        }
+        guard !options.isEmpty else {
+            throw ConversionError.unsupported("this ffmpeg has no 10-bit HEVC encoder, so HDR would be lost")
+        }
+        return options
+    }
+
+    private static func convertMediaWithFFmpeg(source: URL, to target: FileFormat, reservedDestination: URL? = nil, progressURL: URL) throws -> URL {
         // Unify GIF export through ToolsEngine's adaptive palette pipeline.
         if target == .gif {
-            return try ToolsEngine.videoToGIF(source: source, destination: reservedDestination)
+            return try ToolsEngine.videoToGIF(source: source, destination: reservedDestination, progressURL: progressURL)
         }
 
         guard let ffmpeg = ToolLocator.ffmpeg else {
@@ -1054,12 +1025,15 @@ enum ConversionEngine {
         let dest = try reservedDestination ?? reserveUniqueOutputURL(for: source, newExtension: target.fileExtension)
         let caps = currentFFmpegCapabilities()
         let aacCodec = caps.hasAACAT ? "aac_at" : "aac"
+        let info = target.category == .video ? MediaProbe.probe(source) : nil
+        let base = ["-nostdin", "-loglevel", "error", "-y"]
+        let input = base + ["-i", source.path]
 
         // Fast lossless remux when MP4 <-> MOV already uses H.264/HEVC + AAC.
         if target == .mp4 || target == .mov {
             let remux = canRemuxContainer(source: source, target: target)
             if remux.ok {
-                var copyArgs = ["-nostdin", "-loglevel", "error", "-y", "-i", source.path, "-c", "copy"]
+                var copyArgs = input + trackArguments(info, subtitleCodec: "mov_text") + ["-c:v", "copy", "-c:a", "copy"]
                 if remux.needsHVC1Tag {
                     copyArgs += ["-tag:v", "hvc1"]
                 }
@@ -1070,84 +1044,75 @@ enum ConversionEngine {
         }
 
         let duration = ToolsEngine.probeDurationSeconds(source: source)
-        let fileProgress = FinderFileProgress(fileURL: dest)
+        let fileProgress = FinderFileProgress(fileURL: progressURL)
         fileProgress.publish()
         defer { fileProgress.finish() }
 
-        let primaryArgs: [String]
-        var fallbackArgs: [String]? = nil
-
-        switch target {
-        case .mp3:
-            primaryArgs = ["-nostdin", "-loglevel", "error", "-y", "-i", source.path, "-vn", "-codec:a", "libmp3lame", "-qscale:a", "2", dest.path]
-        case .m4a:
-            primaryArgs = ["-nostdin", "-loglevel", "error", "-y", "-i", source.path, "-vn", "-codec:a", aacCodec, "-b:a", "192k", dest.path]
-        case .wav:
-            primaryArgs = ["-nostdin", "-loglevel", "error", "-y", "-i", source.path, "-vn", "-codec:a", "pcm_s16le", dest.path]
-        case .flac:
-            primaryArgs = ["-nostdin", "-loglevel", "error", "-y", "-i", source.path, "-vn", "-codec:a", "flac", dest.path]
-        case .ogg:
+        let audioOnly: [String: [String]] = [
+            "mp3": ["libmp3lame", "-qscale:a", "2"],
+            "m4a": [aacCodec, "-b:a", "192k"],
+            "wav": ["pcm_s16le"],
+            "flac": ["flac"],
             // Ogg carries Opus too, for builds without libvorbis.
-            let oggCodec = caps.hasVorbis ? ["libvorbis", "-q:a", "5"] : ["libopus", "-b:a", "128k"]
-            primaryArgs = ["-nostdin", "-loglevel", "error", "-y", "-i", source.path, "-vn", "-codec:a"] + oggCodec + [dest.path]
-        case .opus:
-            primaryArgs = ["-nostdin", "-loglevel", "error", "-y", "-i", source.path, "-vn", "-codec:a", "libopus", "-b:a", "128k", dest.path]
-        case .mp4:
-            let swArgs = ["-nostdin", "-loglevel", "error", "-y", "-i", source.path,
-                          "-c:v", "libx264", "-crf", "22", "-preset", "medium", "-pix_fmt", "yuv420p",
-                          "-c:a", aacCodec, "-b:a", "160k", "-movflags", "+faststart", dest.path]
-            if caps.hasH264VT {
-                primaryArgs = ["-nostdin", "-loglevel", "error", "-y", "-hwaccel", "videotoolbox", "-i", source.path,
-                               "-c:v", "h264_videotoolbox", "-q:v", "62", "-allow_sw", "1", "-profile:v", "high", "-pix_fmt", "yuv420p",
-                               "-c:a", aacCodec, "-b:a", "160k", "-movflags", "+faststart", dest.path]
-                fallbackArgs = swArgs
+            "ogg": caps.hasVorbis ? ["libvorbis", "-q:a", "5"] : ["libopus", "-b:a", "128k"],
+            "opus": ["libopus", "-b:a", "128k"]
+        ]
+
+        var attempts: [[String]]
+        switch target {
+        case .mp3, .m4a, .wav, .flac, .ogg, .opus:
+            attempts = [input + ["-vn", "-codec:a"] + (audioOnly[target.rawValue] ?? []) + [dest.path]]
+        case .mp4, .mov:
+            let tracks = trackArguments(info, subtitleCodec: "mov_text")
+            let audio = ["-c:a", aacCodec, "-b:a", target == .mp4 ? "160k" : "192k", "-movflags", "+faststart", dest.path]
+            let hardware = base + ["-hwaccel", "videotoolbox", "-i", source.path]
+            if let info, info.isHDR {
+                attempts = try hdrVideoArguments(info, caps: caps, quality: (vt: 65, crf: 20))
+                    .map { input + tracks + $0 + audio }
             } else {
-                primaryArgs = swArgs
-            }
-        case .mov:
-            let swArgs = ["-nostdin", "-loglevel", "error", "-y", "-i", source.path,
-                          "-c:v", "libx264", "-crf", "20", "-preset", "medium", "-pix_fmt", "yuv420p",
-                          "-c:a", aacCodec, "-b:a", "192k", "-movflags", "+faststart", dest.path]
-            if caps.hasH264VT {
-                primaryArgs = ["-nostdin", "-loglevel", "error", "-y", "-hwaccel", "videotoolbox", "-i", source.path,
-                               "-c:v", "h264_videotoolbox", "-q:v", "68", "-allow_sw", "1", "-profile:v", "high", "-pix_fmt", "yuv420p",
-                               "-c:a", aacCodec, "-b:a", "192k", "-movflags", "+faststart", dest.path]
-                fallbackArgs = swArgs
-            } else {
-                primaryArgs = swArgs
+                attempts = [input + tracks + ["-c:v", "libx264", "-crf", target == .mp4 ? "22" : "20", "-preset", "medium", "-pix_fmt", "yuv420p"] + audio]
+                if caps.hasH264VT {
+                    let vt = ["-c:v", "h264_videotoolbox", "-q:v", target == .mp4 ? "62" : "68", "-allow_sw", "1",
+                              "-profile:v", "high", "-pix_fmt", "yuv420p"]
+                    attempts.insert(hardware + tracks + vt + audio, at: 0)
+                }
             }
         case .webm:
-            primaryArgs = ["-nostdin", "-loglevel", "error", "-y", "-hwaccel", "videotoolbox", "-i", source.path,
-                           "-c:v", "libvpx-vp9", "-crf", "30", "-b:v", "0", "-row-mt", "1", "-deadline", "good", "-cpu-used", "4",
-                           "-c:a", "libopus", dest.path]
+            attempts = [base + ["-hwaccel", "videotoolbox", "-i", source.path] + trackArguments(info, subtitleCodec: "webvtt")
+                        + ["-c:v", "libvpx-vp9", "-crf", "30", "-b:v", "0", "-row-mt", "1", "-deadline", "good", "-cpu-used", "4",
+                           "-c:a", "libopus", dest.path]]
         case .mkv:
-            // Matroska cannot hold MP4 timed text, so rewrite it as SubRip.
-            let hasTimedText = MediaProbe.probe(source)?.subtitles.contains { $0.codec == "mov_text" } == true
-            primaryArgs = ["-nostdin", "-loglevel", "error", "-y", "-i", source.path, "-c", "copy"]
-                + (hasTimedText ? ["-c:s", "srt"] : []) + [dest.path]
+            var tracks: [String] = []
+            if let info {
+                tracks = ["-map", "0:V?", "-map", "0:a?", "-map", "0:t?"]
+                let subtitles = info.subtitles.filter { $0.codec != "eia_608" }
+                for stream in subtitles { tracks += ["-map", "0:\(stream.index)"] }
+                tracks += ["-c", "copy"]
+                // Matroska cannot hold MP4 timed text, so rewrite those as SubRip.
+                for (position, stream) in subtitles.enumerated() where stream.codec == "mov_text" {
+                    tracks += ["-c:s:\(position)", "srt"]
+                }
+            } else {
+                tracks = ["-c", "copy"]
+            }
+            attempts = [input + tracks + [dest.path]]
         default:
-            primaryArgs = ["-nostdin", "-loglevel", "error", "-y", "-i", source.path, dest.path]
+            attempts = [input + [dest.path]]
         }
 
-        do {
-            try runFFmpegWithProgress(
-                executable: ffmpeg,
-                arguments: primaryArgs,
-                durationSeconds: duration,
-                onProgress: { fileProgress.update(fraction: $0) }
-            )
-        } catch {
-            if let fallbackArgs {
-                DebugLog.write("VideoToolbox failed for \(target.label), falling back to libx264: \(error.localizedDescription)")
-                try? FileManager.default.removeItem(at: dest)
+        for (index, arguments) in attempts.enumerated() {
+            do {
                 try runFFmpegWithProgress(
                     executable: ffmpeg,
-                    arguments: fallbackArgs,
+                    arguments: arguments,
                     durationSeconds: duration,
                     onProgress: { fileProgress.update(fraction: $0) }
                 )
-            } else {
-                throw error
+                break
+            } catch {
+                guard index < attempts.count - 1 else { throw error }
+                DebugLog.write("Encoder failed for \(target.label), trying the next one: \(error.localizedDescription)")
+                try? FileManager.default.removeItem(at: dest)
             }
         }
         return dest
@@ -1156,22 +1121,15 @@ enum ConversionEngine {
     // MARK: - Subtitles
 
     private static func convertSubtitle(source: URL, sourceFormat: FileFormat, to target: FileFormat, reservedDestination: URL? = nil) throws -> URL {
-        let rawData = try Data(contentsOf: source)
-        var content = String(data: rawData, encoding: .utf8)
-            ?? String(data: rawData, encoding: .isoLatin1)
-            ?? ""
-        if content.hasPrefix("\u{FEFF}") {
-            content.removeFirst()
-        }
-        content = content.replacingOccurrences(of: "\r\n", with: "\n")
-                         .replacingOccurrences(of: "\r", with: "\n")
+        let content = TextDecoding.string(from: try Data(contentsOf: source))
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
         let dest = try reservedDestination ?? reserveUniqueOutputURL(for: source, newExtension: target.fileExtension)
 
-        let lines = content.components(separatedBy: "\n")
         let converted: String
         switch (sourceFormat, target) {
         case (.srt, .vtt):
-            let outLines = lines.map { line -> String in
+            let outLines = content.components(separatedBy: "\n").map { line -> String in
                 guard line.contains("-->") else { return line }
                 return line.replacingOccurrences(
                     of: #"(\d{2}:\d{2}:\d{2}),(\d{3})"#,
@@ -1180,31 +1138,12 @@ enum ConversionEngine {
                 )
             }
             converted = "WEBVTT\n\n" + outLines.joined(separator: "\n")
-        case (.vtt, .srt):
-            let stripped = content.replacingOccurrences(of: #"^WEBVTT[^\n]*\n+"#, with: "", options: .regularExpression)
-            let outLines = stripped.components(separatedBy: "\n").map { line -> String in
-                guard line.contains("-->") else { return line }
-                return line.replacingOccurrences(
-                    of: #"(\d{2}:\d{2}:\d{2})\.(\d{3})"#,
-                    with: "$1,$2",
-                    options: .regularExpression
-                )
+        case (.vtt, .srt), (_, .txt):
+            let cues = SubtitleCues.parse(content)
+            guard !cues.isEmpty else {
+                throw ConversionError.ioFailed("No subtitle cues found in \(source.lastPathComponent)")
             }
-            converted = outLines.joined(separator: "\n")
-        case (_, .txt):
-            var result: [String] = []
-            for (idx, rawLine) in lines.enumerated() {
-                let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
-                if trimmed.isEmpty || trimmed.hasPrefix("WEBVTT") || trimmed.contains("-->") {
-                    continue
-                }
-                let isCueIndex = trimmed.allSatisfy(\.isNumber)
-                    && idx + 1 < lines.count
-                    && lines[idx + 1].contains("-->")
-                if isCueIndex { continue }
-                result.append(trimmed)
-            }
-            converted = result.joined(separator: "\n")
+            converted = target == .txt ? SubtitleCues.plainText(cues) : SubtitleCues.srt(cues)
         default:
             throw ConversionError.unsupported("\(sourceFormat.label) → \(target.label)")
         }
@@ -1215,14 +1154,17 @@ enum ConversionEngine {
 
     // MARK: - Subprocess (Deadlock-safe stderr tail draining)
 
+    /// `stallTimeout` limits time without progress, not total run time.
     static func runFFmpegWithProgress(
         executable: String,
         arguments: [String],
         durationSeconds: Double?,
+        stallTimeout: TimeInterval = 300,
+        onProcessStart: ((Process) -> Void)? = nil,
         onProgress: @escaping (Double) -> Void
     ) throws {
         guard let durationSeconds, durationSeconds > 0 else {
-            try runProcess(executable: executable, arguments: arguments)
+            try runProcess(executable: executable, arguments: arguments, timeout: 4 * 3600, onProcessStart: onProcessStart)
             onProgress(1.0)
             return
         }
@@ -1239,16 +1181,11 @@ enum ConversionEngine {
         proc.standardOutput = stdoutPipe
         proc.standardError = stderrPipe
 
-        final class TailBox: @unchecked Sendable {
-            private let limit = 8192
-            var data = Data()
-            func append(_ chunk: Data) {
-                data.append(chunk)
-                if data.count > limit {
-                    data.removeFirst(data.count - limit)
-                }
-            }
-        }
+        try ProcessRegistry.shared.launch(proc)
+        defer { ProcessRegistry.shared.finished(proc) }
+        onProcessStart?(proc)
+        let watchdog = Watchdog(process: proc, limit: stallTimeout)
+        defer { watchdog.cancel() }
 
         let tail = TailBox()
         let group = DispatchGroup()
@@ -1269,6 +1206,7 @@ enum ConversionEngine {
         DispatchQueue.global(qos: .utility).async {
             defer { group.leave() }
             var buffer = Data()
+            var lastPosition = ""
             let totalUs = durationSeconds * 1_000_000.0
             while true {
                 let chunk = outHandle.availableData
@@ -1279,24 +1217,46 @@ enum ConversionEngine {
                     buffer.removeSubrange(buffer.startIndex...newlineRange.lowerBound)
                     guard let line = String(data: lineData, encoding: .utf8) else { continue }
                     if line.hasPrefix("out_time_us=") {
+                        if line != lastPosition {
+                            lastPosition = line
+                            watchdog.poke()
+                        }
                         if let us = Double(line.dropFirst("out_time_us=".count)), us >= 0 {
                             onProgress(min(us / totalUs, 0.99))
                         }
                     } else if line == "progress=end" {
+                        watchdog.poke()
                         onProgress(1.0)
                     }
                 }
             }
         }
 
-        try proc.run()
         proc.waitUntilExit()
         group.wait()
 
+        if watchdog.didFire {
+            throw ConversionError.processFailed("Stopped after \(Int(stallTimeout))s without progress")
+        }
         if proc.terminationStatus != 0 {
-            let errText = String(data: tail.data, encoding: .utf8)?
-                .trimmingCharacters(in: .whitespacesAndNewlines) ?? "Process exited with code \(proc.terminationStatus)"
-            throw ConversionError.processFailed(String(errText.suffix(240)))
+            throw ConversionError.processFailed(tail.message(status: proc.terminationStatus))
+        }
+    }
+
+    private final class TailBox: @unchecked Sendable {
+        private let limit = 8192
+        private var data = Data()
+
+        func append(_ chunk: Data) {
+            data.append(chunk)
+            if data.count > limit {
+                data.removeFirst(data.count - limit)
+            }
+        }
+
+        func message(status: Int32) -> String {
+            let text = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return text.isEmpty ? "Process exited with code \(status)" : String(text.suffix(240))
         }
     }
 
@@ -1304,7 +1264,7 @@ enum ConversionEngine {
         executable: String,
         arguments: [String],
         currentDirectory: URL? = nil,
-        timeout: TimeInterval? = nil,
+        timeout: TimeInterval = 1800,
         onProcessStart: ((Process) -> Void)? = nil
     ) throws {
         let proc = Process()
@@ -1319,26 +1279,13 @@ enum ConversionEngine {
         let stderrPipe = Pipe()
         proc.standardError = stderrPipe
 
-        final class TailBox: @unchecked Sendable {
-            private let limit = 8192
-            var data = Data()
-            func append(_ chunk: Data) {
-                data.append(chunk)
-                if data.count > limit {
-                    data.removeFirst(data.count - limit)
-                }
-            }
-        }
-
-        final class TimeoutFlag: @unchecked Sendable {
-            private let lock = NSLock()
-            private var value = false
-            func set() { lock.lock(); value = true; lock.unlock() }
-            func get() -> Bool { lock.lock(); defer { lock.unlock() }; return value }
-        }
+        try ProcessRegistry.shared.launch(proc)
+        defer { ProcessRegistry.shared.finished(proc) }
+        onProcessStart?(proc)
+        let watchdog = Watchdog(process: proc, limit: timeout)
+        defer { watchdog.cancel() }
 
         let tail = TailBox()
-        let timedOut = TimeoutFlag()
         let group = DispatchGroup()
         group.enter()
         let readHandle = stderrPipe.fileHandleForReading
@@ -1351,40 +1298,14 @@ enum ConversionEngine {
             }
         }
 
-        try proc.run()
-        onProcessStart?(proc)
-
-        var timer: DispatchSourceTimer?
-        if let timeout, timeout > 0 {
-            let t = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
-            t.schedule(deadline: .now() + timeout)
-            t.setEventHandler {
-                if proc.isRunning {
-                    timedOut.set()
-                    proc.terminate()
-                    DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2.0) {
-                        if proc.isRunning {
-                            kill(proc.processIdentifier, SIGKILL)
-                        }
-                    }
-                }
-            }
-            t.resume()
-            timer = t
-        }
-
         proc.waitUntilExit()
-        timer?.cancel()
         group.wait()
 
-        if timedOut.get() {
-            throw ConversionError.processFailed("Operation timed out after \(Int(timeout ?? 0))s")
+        if watchdog.didFire {
+            throw ConversionError.processFailed("Operation timed out after \(Int(timeout))s")
         }
-
         if proc.terminationStatus != 0 {
-            let errText = String(data: tail.data, encoding: .utf8)?
-                .trimmingCharacters(in: .whitespacesAndNewlines) ?? "Process exited with code \(proc.terminationStatus)"
-            throw ConversionError.processFailed(String(errText.suffix(240)))
+            throw ConversionError.processFailed(tail.message(status: proc.terminationStatus))
         }
     }
 }

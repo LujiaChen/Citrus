@@ -117,7 +117,6 @@ final class TrimEditorController: NSObject, NSWindowDelegate {
         let start = max(0, state.startTime)
         let end = max(start + 0.1, min(state.duration, state.endTime))
         let ext = url.pathExtension.isEmpty ? "mp4" : url.pathExtension
-        let dest = ToolsEngine.uniqueOutputURL(for: url, suffix: "_trimmed", newExtension: ext)
         let accurate = state.accurateCut
 
         state.isProcessing = true
@@ -125,30 +124,33 @@ final class TrimEditorController: NSObject, NSWindowDelegate {
 
         let startStr = String(format: "%.3f", start)
         let durStr = String(format: "%.3f", end - start)
+        let clipSeconds = end - start
 
-        let args: [String]
-        if accurate {
-            args = ["-nostdin", "-loglevel", "error", "-y", "-ss", startStr, "-i", url.path, "-t", durStr, dest.path]
-        } else {
-            args = ["-nostdin", "-loglevel", "error", "-y", "-ss", startStr, "-i", url.path, "-t", durStr, "-c", "copy", dest.path]
-        }
+        // Keep every audio and subtitle track; 0:V skips cover art, which cannot be re-encoded into M4A.
+        let tracks = ["-map", "0:V?", "-map", "0:a?", "-map", "0:s?"]
+        let codecs = accurate ? ["-c:s", "copy"] : ["-c", "copy"]
+        let args = ["-nostdin", "-loglevel", "error", "-y", "-ss", startStr, "-i", url.path, "-t", durStr] + tracks + codecs
 
         Task.detached(priority: .userInitiated) { [weak self] in
             do {
-                try ConversionEngine.runProcess(
-                    executable: ffmpeg,
-                    arguments: args,
-                    onProcessStart: { [weak self] proc in
-                        Task { @MainActor in
-                            guard let self else { return }
-                            if self.loadGeneration == gen {
-                                self.activeProcess = proc
-                            } else if proc.isRunning {
-                                proc.terminate()
+                let dest = try OutputFile.create(for: url, suffix: "_trimmed", newExtension: ext) { partial in
+                    try ConversionEngine.runFFmpegWithProgress(
+                        executable: ffmpeg,
+                        arguments: args + [partial.path],
+                        durationSeconds: clipSeconds,
+                        onProcessStart: { [weak self] proc in
+                            Task { @MainActor in
+                                guard let self else { return }
+                                if self.loadGeneration == gen {
+                                    self.activeProcess = proc
+                                } else if proc.isRunning {
+                                    proc.terminate()
+                                }
                             }
-                        }
-                    }
-                )
+                        },
+                        onProgress: { _ in }
+                    )
+                }
                 await MainActor.run { [weak self] in
                     guard let self, self.loadGeneration == gen, self.state.sourceURL == url else { return }
                     self.activeProcess = nil

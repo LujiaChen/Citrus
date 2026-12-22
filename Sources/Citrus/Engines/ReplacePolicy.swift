@@ -1,6 +1,7 @@
 import Foundation
 import ImageIO
 import CoreGraphics
+import PDFKit
 
 /// Decides whether "Replace original files" may trash a source. This is an allowlist:
 /// anything not proven to carry the whole source across keeps the original.
@@ -14,6 +15,11 @@ enum ReplacePolicy {
             return true
         default:
             break
+        }
+
+        if format == .tiff, target == .pdf,
+           let src = CGImageSourceCreateWithURL(source as CFURL, nil), CGImageSourceGetCount(src) > 1 {
+            return PDFDocument(url: output)?.pageCount == CGImageSourceGetCount(src)
         }
 
         switch format.category {

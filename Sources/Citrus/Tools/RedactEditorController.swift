@@ -55,8 +55,8 @@ final class RedactEditorController: NSObject, NSWindowDelegate {
                 return
             }
             guard let page = doc.page(at: 0) else { return }
-            let bounds = page.bounds(for: .mediaBox)
-            let thumb = page.thumbnail(of: NSSize(width: bounds.width * 2.0, height: bounds.height * 2.0), for: .mediaBox)
+            let size = ConversionEngine.orientedPDFPageSize(page)
+            let thumb = page.thumbnail(of: NSSize(width: size.width * 2.0, height: size.height * 2.0), for: .cropBox)
             var rect = CGRect(origin: .zero, size: thumb.size)
             loadedCG = thumb.cgImage(forProposedRect: &rect, context: nil, hints: nil)
         } else {
@@ -218,12 +218,15 @@ final class RedactEditorController: NSObject, NSWindowDelegate {
 
     private func saveRedacted() {
         guard let url = state.sourceURL, let cg = renderRedacted() else { return }
-        let dest = ToolsEngine.uniqueOutputURL(for: url, suffix: "_redacted", newExtension: "png")
-        guard let destination = CGImageDestinationCreateWithURL(dest as CFURL, UTType.png.identifier as CFString, 1, nil) else {
+        let dest: URL
+        do {
+            dest = try OutputFile.create(for: url, suffix: "_redacted", newExtension: "png") {
+                try OutputFile.writeImage(cg, type: .png, to: $0)
+            }
+        } catch {
+            NativeNotifier.notifyError(title: "Save failed", message: error.localizedDescription)
             return
         }
-        CGImageDestinationAddImage(destination, cg, nil)
-        guard CGImageDestinationFinalize(destination) else { return }
         Feedback.success()
         if AppSettings.shared.revealInFinder {
             NSWorkspace.shared.activateFileViewerSelecting([dest])

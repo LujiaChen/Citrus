@@ -4,7 +4,16 @@ import AppKit
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let reopenNotificationName = Notification.Name("com.lukechen.citrus.reopenMainWindow")
 
+    private var terminationSignal: DispatchSourceSignal?
+
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // `pkill` sends SIGTERM, which would otherwise skip cleanup and orphan running tools.
+        signal(SIGTERM, SIG_IGN)
+        let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        source.setEventHandler { MainActor.assumeIsolated { NSApp.terminate(nil) } }
+        source.resume()
+        terminationSignal = source
+
         installMainMenu()
 
         // Listen for reopen signals when the user launches Citrus again via Spotlight.
@@ -74,5 +83,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         DragMonitor.shared.stop()
+        ProcessRegistry.shared.shutdown()
     }
 }

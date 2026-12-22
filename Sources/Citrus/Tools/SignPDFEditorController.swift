@@ -78,8 +78,8 @@ final class SignPDFEditorController: NSObject, NSWindowDelegate {
     private func updatePreview() {
         guard let doc = pdfDoc,
               let page = doc.page(at: min(max(state.selectedPageIndex, 0), doc.pageCount - 1)) else { return }
-        let b = page.bounds(for: .mediaBox)
-        state.pagePreview = page.thumbnail(of: NSSize(width: b.width * 1.5, height: b.height * 1.5), for: .mediaBox)
+        let size = ConversionEngine.orientedPDFPageSize(page)
+        state.pagePreview = page.thumbnail(of: NSSize(width: size.width * 1.5, height: size.height * 1.5), for: .cropBox)
     }
 
     private func saveSignedPDF() {
@@ -101,56 +101,62 @@ final class SignPDFEditorController: NSObject, NSWindowDelegate {
             }
 
             let clampedIdx = min(max(targetPageIdx, 0), doc.pageCount - 1)
-            let dest = ToolsEngine.uniqueOutputURL(for: url, suffix: "_signed", newExtension: "pdf")
-            var mediaBox = doc.page(at: 0)?.bounds(for: .mediaBox) ?? CGRect(x: 0, y: 0, width: 612, height: 792)
-            guard let pdfCtx = CGContext(dest as CFURL, mediaBox: &mediaBox, nil) else {
+            var mediaBox = CGRect(origin: .zero, size: doc.page(at: 0).map { ConversionEngine.orientedPDFPageSize($0) } ?? CGSize(width: 612, height: 792))
+            let dest: URL
+            do {
+                dest = try OutputFile.create(for: url, suffix: "_signed", newExtension: "pdf") { partial in
+                    guard let pdfCtx = CGContext(partial as CFURL, mediaBox: &mediaBox, nil) else {
+                        throw ConversionError.ioFailed("Could not create output PDF")
+                    }
+
+                    for i in 0..<doc.pageCount {
+                        autoreleasepool {
+                            guard let page = doc.page(at: i) else { return }
+                            let displaySize = ConversionEngine.orientedPDFPageSize(page)
+                            let box = CGRect(origin: .zero, size: displaySize)
+                            pdfCtx.beginPDFPage(ConversionEngine.pdfMediaBoxDictionary(box))
+                            page.draw(with: .cropBox, to: pdfCtx)
+
+                            if i == clampedIdx {
+                                let sigW = box.width * sigScale
+                                let sigH = sigW * 0.5
+                                let cx = box.minX + sigCenter.x * box.width
+                                let cy = box.minY + (1.0 - sigCenter.y) * box.height
+                                let sigRect = CGRect(x: cx - sigW * 0.5, y: cy - sigH * 0.5, width: sigW, height: sigH)
+
+                                pdfCtx.saveGState()
+                                pdfCtx.setStrokeColor(CGColor(red: 0.05, green: 0.12, blue: 0.35, alpha: 1.0))
+                                pdfCtx.setLineWidth(2.2)
+                                pdfCtx.setLineCap(.round)
+                                pdfCtx.setLineJoin(.round)
+
+                                for stroke in strokes where stroke.count >= 2 {
+                                    pdfCtx.move(to: CGPoint(
+                                        x: sigRect.minX + stroke[0].x * sigRect.width,
+                                        y: sigRect.minY + (1.0 - stroke[0].y) * sigRect.height
+                                    ))
+                                    for pt in stroke.dropFirst() {
+                                        pdfCtx.addLine(to: CGPoint(
+                                            x: sigRect.minX + pt.x * sigRect.width,
+                                            y: sigRect.minY + (1.0 - pt.y) * sigRect.height
+                                        ))
+                                    }
+                                    pdfCtx.strokePath()
+                                }
+                                pdfCtx.restoreGState()
+                            }
+
+                            pdfCtx.endPDFPage()
+                        }
+                    }
+                    pdfCtx.closePDF()
+                }
+            } catch {
                 await MainActor.run {
-                    NativeNotifier.notifyError(title: "Sign PDF failed", message: "Could not create output PDF")
+                    NativeNotifier.notifyError(title: "Sign PDF failed", message: error.localizedDescription)
                 }
                 return
             }
-
-            for i in 0..<doc.pageCount {
-                autoreleasepool {
-                    guard let page = doc.page(at: i) else { return }
-                    let displaySize = ConversionEngine.orientedPDFPageSize(page)
-                    let box = CGRect(origin: .zero, size: displaySize)
-                    pdfCtx.beginPDFPage(ConversionEngine.pdfMediaBoxDictionary(box))
-                    page.draw(with: .mediaBox, to: pdfCtx)
-
-                    if i == clampedIdx {
-                        let sigW = box.width * sigScale
-                        let sigH = sigW * 0.5
-                        let cx = box.minX + sigCenter.x * box.width
-                        let cy = box.minY + (1.0 - sigCenter.y) * box.height
-                        let sigRect = CGRect(x: cx - sigW * 0.5, y: cy - sigH * 0.5, width: sigW, height: sigH)
-
-                        pdfCtx.saveGState()
-                        pdfCtx.setStrokeColor(CGColor(red: 0.05, green: 0.12, blue: 0.35, alpha: 1.0))
-                        pdfCtx.setLineWidth(2.2)
-                        pdfCtx.setLineCap(.round)
-                        pdfCtx.setLineJoin(.round)
-
-                        for stroke in strokes where stroke.count >= 2 {
-                            pdfCtx.move(to: CGPoint(
-                                x: sigRect.minX + stroke[0].x * sigRect.width,
-                                y: sigRect.minY + (1.0 - stroke[0].y) * sigRect.height
-                            ))
-                            for pt in stroke.dropFirst() {
-                                pdfCtx.addLine(to: CGPoint(
-                                    x: sigRect.minX + pt.x * sigRect.width,
-                                    y: sigRect.minY + (1.0 - pt.y) * sigRect.height
-                                ))
-                            }
-                            pdfCtx.strokePath()
-                        }
-                        pdfCtx.restoreGState()
-                    }
-
-                    pdfCtx.endPDFPage()
-                }
-            }
-            pdfCtx.closePDF()
 
             await MainActor.run {
                 Feedback.success()

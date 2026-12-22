@@ -45,8 +45,7 @@ final class WatermarkEditorController: NSObject, NSWindowDelegate {
         }
         state.sourceURL = url
         state.pageCount = doc.pageCount
-        let bounds = page.bounds(for: .mediaBox)
-        state.pagePreview = page.thumbnail(of: NSSize(width: bounds.width, height: bounds.height), for: .mediaBox)
+        state.pagePreview = page.thumbnail(of: ConversionEngine.orientedPDFPageSize(page), for: .cropBox)
 
         if window == nil {
             let root = WatermarkEditorView(
@@ -100,45 +99,51 @@ final class WatermarkEditorController: NSObject, NSWindowDelegate {
                 return
             }
 
-            let dest = ToolsEngine.uniqueOutputURL(for: url, suffix: "_watermarked", newExtension: "pdf")
-            var mediaBox = doc.page(at: 0)?.bounds(for: .mediaBox) ?? CGRect(x: 0, y: 0, width: 612, height: 792)
-            guard let pdfCtx = CGContext(dest as CFURL, mediaBox: &mediaBox, nil) else {
+            var mediaBox = CGRect(origin: .zero, size: doc.page(at: 0).map { ConversionEngine.orientedPDFPageSize($0) } ?? CGSize(width: 612, height: 792))
+            let dest: URL
+            do {
+                dest = try OutputFile.create(for: url, suffix: "_watermarked", newExtension: "pdf") { partial in
+                    guard let pdfCtx = CGContext(partial as CFURL, mediaBox: &mediaBox, nil) else {
+                        throw ConversionError.ioFailed("Could not create output PDF")
+                    }
+
+                    let font = NSFont.systemFont(ofSize: fontSize, weight: .bold)
+                    let attrs: [NSAttributedString.Key: Any] = [
+                        .font: font,
+                        .foregroundColor: color
+                    ]
+                    let str = wmText as NSString
+                    let textSize = str.size(withAttributes: attrs)
+
+                    for i in 0..<doc.pageCount {
+                        autoreleasepool {
+                            guard let page = doc.page(at: i) else { return }
+                            let displaySize = ConversionEngine.orientedPDFPageSize(page)
+                            let box = CGRect(origin: .zero, size: displaySize)
+                            pdfCtx.beginPDFPage(ConversionEngine.pdfMediaBoxDictionary(box))
+                            page.draw(with: .cropBox, to: pdfCtx)
+
+                            let nsCtx = NSGraphicsContext(cgContext: pdfCtx, flipped: false)
+                            NSGraphicsContext.saveGraphicsState()
+                            NSGraphicsContext.current = nsCtx
+                            pdfCtx.saveGState()
+                            pdfCtx.translateBy(x: box.midX, y: box.midY)
+                            pdfCtx.rotate(by: radians)
+                            str.draw(at: NSPoint(x: -textSize.width * 0.5, y: -textSize.height * 0.5), withAttributes: attrs)
+                            pdfCtx.restoreGState()
+                            NSGraphicsContext.restoreGraphicsState()
+
+                            pdfCtx.endPDFPage()
+                        }
+                    }
+                    pdfCtx.closePDF()
+                }
+            } catch {
                 await MainActor.run {
-                    NativeNotifier.notifyError(title: "Watermark failed", message: "Could not create output PDF")
+                    NativeNotifier.notifyError(title: "Watermark failed", message: error.localizedDescription)
                 }
                 return
             }
-
-            let font = NSFont.systemFont(ofSize: fontSize, weight: .bold)
-            let attrs: [NSAttributedString.Key: Any] = [
-                .font: font,
-                .foregroundColor: color
-            ]
-            let str = wmText as NSString
-            let textSize = str.size(withAttributes: attrs)
-
-            for i in 0..<doc.pageCount {
-                autoreleasepool {
-                    guard let page = doc.page(at: i) else { return }
-                    let displaySize = ConversionEngine.orientedPDFPageSize(page)
-                    let box = CGRect(origin: .zero, size: displaySize)
-                    pdfCtx.beginPDFPage(ConversionEngine.pdfMediaBoxDictionary(box))
-                    page.draw(with: .mediaBox, to: pdfCtx)
-
-                    let nsCtx = NSGraphicsContext(cgContext: pdfCtx, flipped: false)
-                    NSGraphicsContext.saveGraphicsState()
-                    NSGraphicsContext.current = nsCtx
-                    pdfCtx.saveGState()
-                    pdfCtx.translateBy(x: box.midX, y: box.midY)
-                    pdfCtx.rotate(by: radians)
-                    str.draw(at: NSPoint(x: -textSize.width * 0.5, y: -textSize.height * 0.5), withAttributes: attrs)
-                    pdfCtx.restoreGState()
-                    NSGraphicsContext.restoreGraphicsState()
-
-                    pdfCtx.endPDFPage()
-                }
-            }
-            pdfCtx.closePDF()
 
             await MainActor.run {
                 Feedback.success()
