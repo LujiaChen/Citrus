@@ -673,17 +673,29 @@ enum ConversionEngine {
             return dest
         }
 
+        // AVIF drops the orientation tag and many GIF viewers ignore it, so those (and any
+        // export without metadata) get upright pixels instead.
+        let keepsRawPixels = preserveMetadata && target != .avif && target != .gif
+
         // Prefer native ImageIO when source isn't SVG and destination UTI is supported.
         if let utType = targetUTType,
            supportedDestinationUTIs.contains(utType.identifier),
            let imageSource = CGImageSourceCreateWithURL(source as CFURL, nil),
-           let cgImage = preserveMetadata
+           let cgImage = keepsRawPixels
                ? CGImageSourceCreateImageAtIndex(imageSource, 0, nil)
                : loadOrientedCGImage(from: imageSource),
            let destination = CGImageDestinationCreateWithURL(dest as CFURL, utType.identifier as CFString, 1, nil) {
             var props: [CFString: Any] = [:]
             if preserveMetadata, let meta = CGImageSourceCopyPropertiesAtIndex(imageSource, 0, nil) as? [CFString: Any] {
                 props = meta
+                if !keepsRawPixels {
+                    // The pixels are already upright; a leftover tag would turn them again.
+                    props[kCGImagePropertyOrientation] = 1
+                    if var tiff = meta[kCGImagePropertyTIFFDictionary] as? [CFString: Any] {
+                        tiff[kCGImagePropertyTIFFOrientation] = 1
+                        props[kCGImagePropertyTIFFDictionary] = tiff
+                    }
+                }
             }
             if target == .jpg || target == .heic || target == .webp || target == .avif {
                 props[kCGImageDestinationLossyCompressionQuality] = jpegQuality
