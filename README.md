@@ -52,6 +52,16 @@ Compiles the Swift sources into `dist/Citrus.app` and applies an ad-hoc code sig
 ./scripts/build_app.sh
 ```
 
+### Re-tune the wheel's glass
+
+The Liquid Glass values were fitted to screenshots of a reference wheel over a known test pattern. If a macOS update changes how the glass looks, fit them again:
+
+```bash
+./scripts/fit_glass.sh
+```
+
+With no arguments it lists the options; the steps are at the top of the script. Bring your own reference screenshots, since none are included.
+
 ## Project Structure
 
 ```text
@@ -63,10 +73,14 @@ Sources/Citrus/
 ├── Radial/       # DragMonitor, RadialWheelPanel, RadialWheelView
 ├── Settings/     # SettingsWindowController, SettingsView
 ├── Tools/        # ActionExecutor, ToolsEngine, and 8 floating editor windows
-└── UI/           # NativeGlassView, ProgressHUD, Theme/Feedback sounds
+└── UI/           # NativeGlassView, LensGlassView, ProgressHUD, Theme/Feedback sounds
 scripts/
 ├── build_app.sh  # Compile & bundle dist/Citrus.app
+├── fit_glass.sh  # Fit the wheel's glass to a reference screenshot
+├── verify.sh     # Run the conversion checks
 └── run.sh        # Quit old instance, rebuild, and launch
+Tests/Verify/     # Checks run by verify.sh
+Tools/GlassFit/   # Source of the glass fitting tool
 Resources/        # Info.plist and app icons
 ```
 

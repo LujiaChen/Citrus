@@ -6,7 +6,7 @@ import SwiftUI
 ///
 /// The values were fitted by rendering this view over a known test pattern and minimising the pixel
 /// difference to screenshots of the reference wheel, in each appearance, over the same pattern, so
-/// tune them the same way rather than one at a time by eye.
+/// tune them the same way (`scripts/fit_glass.sh`) rather than one at a time by eye.
 struct LensOptics: Equatable {
     var innerRefraction: (amount: Double, height: Double)
     var outerRefraction: (amount: Double, height: Double) = (0, 0)

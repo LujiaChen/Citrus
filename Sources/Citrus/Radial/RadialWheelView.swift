@@ -76,13 +76,45 @@ struct AnnularWedgeShape: Shape {
     }
 }
 
-/// Radii of the clear-glass wheel, as fractions of its diameter.
-private enum GlassLayout {
+/// Shape of the clear-glass wheel, as fractions of its diameter. `Tools/GlassFit` renders the same outlines.
+enum GlassLayout {
     static let hole: CGFloat = 0.166
     static let wedgeInner: CGFloat = 0.192
     static let wedgeOuter: CGFloat = 0.4675
     static let rim: CGFloat = 0.494
     static let gapDegrees = 3.0
+    static let pillWidth: CGFloat = 0.275
+    static func pillHeight(dark: Bool) -> CGFloat { dark ? 0.128 : 0.143 }
+
+    // Outlines are centred on the origin with y pointing down, as `LensGlassView` takes them.
+
+    static func ringOutline(diameter: CGFloat) -> CGPath {
+        let outline = CGMutablePath()
+        // Opposite windings, so the centre is a real hole with its own inner wall.
+        outline.addArc(center: .zero, radius: diameter * rim, startAngle: 0, endAngle: .pi * 2, clockwise: false)
+        outline.closeSubpath()
+        outline.move(to: CGPoint(x: diameter * hole, y: 0))
+        outline.addArc(center: .zero, radius: diameter * hole, startAngle: .pi * 2, endAngle: 0, clockwise: true)
+        outline.closeSubpath()
+        return outline
+    }
+
+    static func wedgeOutline(count: Int, diameter: CGFloat) -> CGPath {
+        let square = CGRect(x: -diameter / 2, y: -diameter / 2, width: diameter, height: diameter)
+        let outline = CGMutablePath()
+        for index in 0..<count {
+            let wedge = AnnularWedgeShape.slice(index: index, count: count, diameter: diameter,
+                                                innerRadius: 0, outerRadius: 0, dark: true, pebble: true)
+            outline.addPath(wedge.path(in: square).cgPath)
+        }
+        return outline
+    }
+
+    static func pillOutline(diameter: CGFloat, dark: Bool) -> CGPath {
+        let width = diameter * pillWidth, height = diameter * pillHeight(dark: dark)
+        return CGPath(roundedRect: CGRect(x: -width / 2, y: -height / 2, width: width, height: height),
+                      cornerWidth: height / 2, cornerHeight: height / 2, transform: nil)
+    }
 }
 
 extension AnnularWedgeShape {
@@ -114,18 +146,10 @@ extension AnnularWedgeShape {
 private struct FrostedRing: View {
     @Environment(\.colorScheme) private var colorScheme
     let diameter: CGFloat
-    let innerRadius: CGFloat
 
     var body: some View {
-        let outer = diameter * GlassLayout.rim
-        let outline = CGMutablePath()
-        // Opposite windings, so the centre is a real hole with its own inner wall.
-        outline.addArc(center: .zero, radius: outer, startAngle: 0, endAngle: .pi * 2, clockwise: false)
-        outline.closeSubpath()
-        outline.move(to: CGPoint(x: innerRadius, y: 0))
-        outline.addArc(center: .zero, radius: innerRadius, startAngle: .pi * 2, endAngle: 0, clockwise: true)
-        outline.closeSubpath()
-        return LensGlassView(outline: outline, optics: .ring(dark: colorScheme == .dark), scale: diameter / 370)
+        LensGlassView(outline: GlassLayout.ringOutline(diameter: diameter),
+                      optics: .ring(dark: colorScheme == .dark), scale: diameter / 370)
             .frame(width: diameter + 36, height: diameter + 36)
     }
 }
@@ -146,12 +170,7 @@ private struct FrostedWedges: View {
 
     var body: some View {
         if LensOptics.isSupported {
-            let square = CGRect(x: -diameter / 2, y: -diameter / 2, width: diameter, height: diameter)
-            let outline = CGMutablePath()
-            for index in 0..<count {
-                outline.addPath(shape(index).path(in: square).cgPath)
-            }
-            return AnyView(LensGlassView(outline: outline, optics: .wedge(dark: colorScheme == .dark), scale: diameter / 370)
+            return AnyView(LensGlassView(outline: GlassLayout.wedgeOutline(count: count, diameter: diameter), optics: .wedge(dark: colorScheme == .dark), scale: diameter / 370)
                 .frame(width: diameter + 36, height: diameter + 36))
         }
         return AnyView(GlassEffectContainer(spacing: 0) {
@@ -176,7 +195,7 @@ private struct CenterPill: View {
 
     var body: some View {
         let dark = colorScheme == .dark
-        let size = CGSize(width: diameter * 0.275, height: diameter * (dark ? 0.128 : 0.143))
+        let size = CGSize(width: diameter * GlassLayout.pillWidth, height: diameter * GlassLayout.pillHeight(dark: dark))
         let text = Text(title)
             .font(.system(size: max(9, diameter * 0.041), weight: .semibold))
             .foregroundStyle(dark ? Color.white.opacity(0.94) : Color(white: 0.09))
@@ -186,10 +205,8 @@ private struct CenterPill: View {
             .padding(.horizontal, 6)
             .frame(width: size.width, height: size.height)
         if LensOptics.isSupported {
-            let outline = CGPath(roundedRect: CGRect(x: -size.width / 2, y: -size.height / 2, width: size.width, height: size.height),
-                                 cornerWidth: size.height / 2, cornerHeight: size.height / 2, transform: nil)
             text.background {
-                LensGlassView(outline: outline, optics: .pill(dark: dark), scale: diameter / 370)
+                LensGlassView(outline: GlassLayout.pillOutline(diameter: diameter, dark: dark), optics: .pill(dark: dark), scale: diameter / 370)
                     .frame(width: size.width + 36, height: size.height + 36)
             }
         } else {
@@ -517,7 +534,7 @@ struct RadialWheelView: View {
 
             if isFrosted, #available(macOS 26.0, *) {
                 if LensOptics.isSupported {
-                    FrostedRing(diameter: d, innerRadius: innerR)
+                    FrostedRing(diameter: d)
                 }
                 FrostedWedges(count: state.items.count, diameter: d, innerRadius: innerR, outerRadius: outerR)
                 if !state.centerTitle.isEmpty {
