@@ -76,7 +76,7 @@ struct AnnularWedgeShape: Shape {
     }
 }
 
-/// Radii of the clear-glass Dark Mode wheel, as fractions of its diameter.
+/// Radii of the clear-glass wheel, as fractions of its diameter.
 private enum GlassLayout {
     static let hole: CGFloat = 0.166
     static let wedgeInner: CGFloat = 0.192
@@ -112,6 +112,7 @@ extension AnnularWedgeShape {
 /// The clear donut under the wedges, slightly wider than the painted rings of the other styles.
 @available(macOS 26.0, *)
 private struct FrostedRing: View {
+    @Environment(\.colorScheme) private var colorScheme
     let diameter: CGFloat
     let innerRadius: CGFloat
 
@@ -124,7 +125,7 @@ private struct FrostedRing: View {
         outline.move(to: CGPoint(x: innerRadius, y: 0))
         outline.addArc(center: .zero, radius: innerRadius, startAngle: .pi * 2, endAngle: 0, clockwise: true)
         outline.closeSubpath()
-        return LensGlassView(outline: outline, optics: .ring, scale: diameter / 370)
+        return LensGlassView(outline: outline, optics: .ring(dark: colorScheme == .dark), scale: diameter / 370)
             .frame(width: diameter + 36, height: diameter + 36)
     }
 }
@@ -132,6 +133,7 @@ private struct FrostedRing: View {
 /// All wedges as one piece of clear glass, or system frosted glass where it cannot be shaped.
 @available(macOS 26.0, *)
 private struct FrostedWedges: View {
+    @Environment(\.colorScheme) private var colorScheme
     let count: Int
     let diameter: CGFloat
     let innerRadius: CGFloat
@@ -149,7 +151,7 @@ private struct FrostedWedges: View {
             for index in 0..<count {
                 outline.addPath(shape(index).path(in: square).cgPath)
             }
-            return AnyView(LensGlassView(outline: outline, optics: .wedge, scale: diameter / 370)
+            return AnyView(LensGlassView(outline: outline, optics: .wedge(dark: colorScheme == .dark), scale: diameter / 370)
                 .frame(width: diameter + 36, height: diameter + 36))
         }
         return AnyView(GlassEffectContainer(spacing: 0) {
@@ -168,15 +170,17 @@ private struct FrostedWedges: View {
 /// Total size of the dragged files, in the middle of the wheel.
 @available(macOS 26.0, *)
 private struct CenterPill: View {
+    @Environment(\.colorScheme) private var colorScheme
     let title: String
     let diameter: CGFloat
 
     var body: some View {
-        let size = CGSize(width: diameter * 0.275, height: diameter * 0.128)
+        let dark = colorScheme == .dark
+        let size = CGSize(width: diameter * 0.275, height: diameter * (dark ? 0.128 : 0.143))
         let text = Text(title)
             .font(.system(size: max(9, diameter * 0.041), weight: .semibold))
-            .foregroundStyle(Color.white.opacity(0.94))
-            .shadow(color: .black.opacity(0.45), radius: 2, y: 0.5)
+            .foregroundStyle(dark ? Color.white.opacity(0.94) : Color(white: 0.09))
+            .shadow(color: dark ? .black.opacity(0.45) : .white.opacity(0.6), radius: 2, y: 0.5)
             .lineLimit(1)
             .minimumScaleFactor(0.6)
             .padding(.horizontal, 6)
@@ -185,7 +189,7 @@ private struct CenterPill: View {
             let outline = CGPath(roundedRect: CGRect(x: -size.width / 2, y: -size.height / 2, width: size.width, height: size.height),
                                  cornerWidth: size.height / 2, cornerHeight: size.height / 2, transform: nil)
             text.background {
-                LensGlassView(outline: outline, optics: .pill, scale: diameter / 370)
+                LensGlassView(outline: outline, optics: .pill(dark: dark), scale: diameter / 370)
                     .frame(width: size.width + 36, height: size.height + 36)
             }
         } else {
@@ -217,7 +221,7 @@ private struct RadialSliceCell: View {
     let isHovered: Bool
     let wheelStyle: WheelStyle
     let isConversionWheel: Bool
-    /// Dark glass: the wedge is real frosted glass underneath, so this only adds a faint lift and lip.
+    /// Clear glass: the wedge itself is drawn by the glass underneath, so this only adds the label.
     let isFrosted: Bool
 
     private let accentTop = Color(red: 1.0, green: 0.46, blue: 0.16)
@@ -407,15 +411,17 @@ struct RadialWheelView: View {
     @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var state: RadialWheelState
 
-    /// Dark Mode with the Glass style on macOS 26 or later.
+    /// Whether the clear-glass ring replaces the painted one and its bevels.
     private var usesLensRing: Bool {
         guard isFrosted, #available(macOS 26.0, *) else { return false }
         return LensOptics.isSupported
     }
 
+    /// The Glass style on macOS 26 or later. Light Mode needs the shaped glass; without it the
+    /// painted wedges read better than system frost.
     private var isFrosted: Bool {
-        guard colorScheme == .dark, state.wheelStyle == .glass, #available(macOS 26.0, *) else { return false }
-        return true
+        guard state.wheelStyle == .glass, #available(macOS 26.0, *) else { return false }
+        return colorScheme == .dark || LensOptics.isSupported
     }
 
     var body: some View {
